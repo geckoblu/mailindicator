@@ -57,6 +57,16 @@ sudo aptitude install python3-lxml python3-xdg libnotify4
 mkdir -p ~/.config/mailindicator
 cp ~/soft/ubuntu-install/installation-22.04/data/configuration_backup/user/mailindicator/config.xml ~/.config/mailindicator/
 
+The configuration loader returns an independent `Settings` object. Code using
+the module can save that object with `config.save(settings)`. The XML format
+is unchanged; mailbox connection settings are preserved when saving.
+`use_proxy` accepts `True` or `False` (case-insensitive). When enabled,
+configured proxy settings update the process environment; disabling it does
+not remove proxy variables already present in the environment.
+Configuration files saved by path are restricted to mode `0600` because they
+can contain plaintext IMAP credentials. Callers providing an open stream must
+secure it themselves.
+
 ## Tests
 
 Run the offline unit tests from the repository root:

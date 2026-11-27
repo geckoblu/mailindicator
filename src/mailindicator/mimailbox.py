@@ -32,8 +32,17 @@ class Mailbox:
 
     def get_attributes_to_store(self):
         """Return the list of attributes to save."""
-        attributes = self.__dict__.copy()
-        del attributes["type"]
-        del attributes["label"]
-        del attributes["fetcher"]
+        attributes = {"sleep_time": self.sleep_time, "enabled": self.enabled}
+        if self.type == Mailbox.GMAILFEED:
+            attributes["mailbox"] = self.fetcher.mailbox
+        elif self.type == Mailbox.LOCALMBOX:
+            attributes["mboxpath"] = self.fetcher.mboxpath
+        elif self.type == Mailbox.IMAP:
+            attributes.update({
+                "username": self.fetcher.username,
+                "userpassword": self.fetcher.passwd,
+                "host": self.fetcher.host,
+                "security": self.fetcher.security or "NONE",
+                "port": self.fetcher.port,
+            })
         return attributes.items()

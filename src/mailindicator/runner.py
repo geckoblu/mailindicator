@@ -47,13 +47,13 @@ def main():
     logger = logging.getLogger(__name__)
 
     if args.file:
-        config.load(args.file)
+        settings = config.load(args.file)
     else:
-        config.load()
+        settings = config.load()
 
     logger.info("Mailindicator started.")
 
-    mailboxes = config.mailboxes
+    mailboxes = settings.mailboxes
     monitors = []
 
     if len(mailboxes) > 0:
