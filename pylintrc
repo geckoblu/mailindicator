@@ -16,7 +16,7 @@ extension-pkg-whitelist=gtk,lxml,gdk,imaplib,pynotify
 # --enable=similarities". If you want to run only the classes checker, but have
 # no Warning level messages displayed, use"--disable=all --enable=classes
 # --disable=W"
-disable=old-style-class,too-few-public-methods,unused-argument
+disable=too-few-public-methods,unused-argument
 
 [BASIC]
 
