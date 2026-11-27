@@ -91,18 +91,17 @@ class StatusIcon:
                 mailbox = self.mailboxes[label]
                 if mailbox.inerror:
                     inerror = True
-                    mb_errorsummary = '%s%s : %s\n' % (mb_errorsummary,
-                                                       mailbox.label,
-                                                       mailbox.errormessage)
+                    mb_errorsummary = (
+                        f'{mb_errorsummary}{mailbox.label!s} : {mailbox.errormessage!s}\n')
                 else:
                     if mailbox.unread > 0:
                         newmail = True
-                        mb_summary = '%s%s (%s)\n' % (mb_summary, mailbox.label, mailbox.unread)
-                        ms_summary = '%s%s' % (ms_summary, mailbox.summary)
+                        mb_summary = f'{mb_summary}{mailbox.label!s} ({mailbox.unread!s})\n'
+                        ms_summary = f'{ms_summary}{mailbox.summary!s}'
 
             # Update status icon
             if inerror:
-                tooltip_text = 'Error\n\n%s\n\n' % mb_errorsummary
+                tooltip_text = f'Error\n\n{mb_errorsummary}\n\n'
             else:
                 tooltip_text = ''
             if newmail:

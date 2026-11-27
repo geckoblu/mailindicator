@@ -22,19 +22,19 @@ class ImapFetcher:
             self.username = kwargs['username']
         except KeyError as err:
             raise ConfigurationError(
-                'Missing required username for : %s' % label) from err
+                f'Missing required username for : {label}') from err
 
         try:
             self.passwd = kwargs['userpassword']
         except KeyError as err:
             raise ConfigurationError(
-                'Missing required userpassword for : %s' % label) from err
+                f'Missing required userpassword for : {label}') from err
 
         try:
             self.host = kwargs['host']
         except KeyError as err:
             raise ConfigurationError(
-                'Missing required host for : %s' % label) from err
+                f'Missing required host for : {label}') from err
 
         self.security = None
         if 'security' in kwargs:
@@ -47,15 +47,15 @@ class ImapFetcher:
                 self.security = 'SSL/TLS'
             else:
                 raise ConfigurationError(
-                    'Wrong security parameter %s for : %s' % (security, label))
+                    f'Wrong security parameter {security} for : {label}')
 
         if 'port' in kwargs:
             try:
                 self.port = int(kwargs['port'])
             except (TypeError, ValueError) as err:
-                raise ConfigurationError('Invalid IMAP port for : %s' % label) from err
+                raise ConfigurationError(f'Invalid IMAP port for : {label}') from err
             if not 1 <= self.port <= 65535:
-                raise ConfigurationError('Invalid IMAP port for : %s' % label)
+                raise ConfigurationError(f'Invalid IMAP port for : {label}')
         else:
             if self.security == 'SSL/TLS':
                 self.port = 993
@@ -95,7 +95,7 @@ class ImapFetcher:
                 status, data = imap.uid(
                     'FETCH', uid, '(BODY[HEADER.FIELDS (DATE SUBJECT FROM)])')
                 if status != 'OK':
-                    raise IMAP4Error('IMAP header fetch failed for UID %s' % uid.decode('ascii'))
+                    raise IMAP4Error(f"IMAP header fetch failed for UID {uid.decode('ascii')}")
                 message = self._message_from_data(data)
                 mail = Mail(uid, str(message.get('From', '')),
                             str(message.get('Subject', '')), str(message.get('Date', '')))

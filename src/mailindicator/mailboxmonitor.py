@@ -65,7 +65,7 @@ class MailboxMonitor(threading.Thread):
             logger.error('MailboxMonitor %s: %s', self.label, message)
             GLib.idle_add(self._deliver, self.status_icon.set_error, self.label, message)
         except Exception as ex:
-            message = 'Exception %s' % str(ex)
+            message = f'Exception {ex!s}'
             logger.error('MailboxMonitor %s: %s', self.label, message)
             logger.debug('MailboxMonitor %s: fetch traceback', self.label,
                          exc_info=True)

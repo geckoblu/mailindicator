@@ -11,11 +11,8 @@ class Mail:
         self.date = date
 
     def __str__(self):
-        return 'Mail[id:"%s", mfrom:"%s", subject:"%s", date:"%s"]' % \
-                    (self.id,
-                     self.mfrom,
-                     self.subject,
-                     self.date)
+        return (f'Mail[id:"{self.id!s}", mfrom:"{self.mfrom!s}", '
+                f'subject:"{self.subject!s}", date:"{self.date!s}"]')
 
     def __repr__(self):
         return self.__str__()

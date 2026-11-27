@@ -16,7 +16,7 @@ class GMailFeedFetcher:
             self.mailbox = kwargs['mailbox']
         except KeyError as err:
             raise ConfigurationError(
-                'Missing required mailbox for : %s' % label) from err
+                f'Missing required mailbox for : {label!s}') from err
 
     def fetchmail(self):
 

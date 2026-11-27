@@ -13,7 +13,7 @@ class LocalMailboxFetcher:
             self.mboxpath = kwargs['mboxpath']
         except KeyError as err:
             raise ConfigurationError(
-                'Missing required mboxpath for : %s' % label) from err
+                f'Missing required mboxpath for : {label!s}') from err
 
     def fetchmail(self):
         """Fetch mails from local mailbox"""
@@ -21,7 +21,7 @@ class LocalMailboxFetcher:
         try:
             mbox = mailbox.mbox(self.mboxpath, create=False)
         except NoSuchMailboxError:
-            raise NoSuchMailboxError('The specified mailbox does not exist %s' % self.mboxpath)
+            raise NoSuchMailboxError(f'The specified mailbox does not exist {self.mboxpath!s}')
 
         try:
             for _, message in mbox.items():

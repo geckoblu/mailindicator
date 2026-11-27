@@ -42,7 +42,7 @@ def _gmail_request(client, path):
         except (ValueError, KeyError, TypeError):
             message = err.reason
         error_type = AuthenticationError if err.code == 401 else GmailError
-        raise error_type('Gmail API HTTP %s: %s' % (err.code, message)) from err
+        raise error_type(f'Gmail API HTTP {err.code!s}: {message!s}') from err
 
 
 def _get_unread_messages(client):
@@ -63,7 +63,7 @@ def _get_unread_messages(client):
                 ('metadataHeaders', 'Subject'),
                 ('metadataHeaders', 'Date'),
             ])
-            details = _gmail_request(client, '/messages/%s?%s' % (message_id, headers))
+            details = _gmail_request(client, f'/messages/{message_id!s}?{headers}')
             messages.append(details)
 
         page_token = result.get('nextPageToken')
@@ -135,10 +135,10 @@ def load_refresh_token(mailbox):
                 config.read_file(configfile)
             tokens = config['tokens']
         except IOError as err:
-            sys.stderr.write("WARNING: \"%s\" on opening %s\n" % (err.strerror, tokenpath))
+            sys.stderr.write(f'WARNING: "{err.strerror!s}" on opening {tokenpath}\n')
             return None
         except KeyError as kerr:
-            sys.stderr.write("WARNING: Missing section %s on config file %s\n" % (kerr, tokenpath))
+            sys.stderr.write(f'WARNING: Missing section {kerr!s} on config file {tokenpath}\n')
             return None
 
         try:
@@ -206,8 +206,7 @@ class GMailOAuth2:
                         and response.get('error') == 'invalid_grant'):
                     return self.request_new_token()
                 raise GmailError(
-                    'Gmail token refresh failed (HTTP %s: %s)' %
-                    (err.code, err.reason)) from err
+                    f'Gmail token refresh failed (HTTP {err.code!s}: {err.reason!s})') from err
 
             return _get_unread_messages(rc)
 
@@ -254,7 +253,7 @@ class GMailOAuth2:
             server.server_close()
 
         if server.auth_error:
-            raise GmailError('Gmail authorization failed: %s' % server.auth_error) \
+            raise GmailError(f'Gmail authorization failed: {server.auth_error!s}') \
                 from server.auth_error
         return _get_unread_messages(server.client)
 

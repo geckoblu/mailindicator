@@ -27,7 +27,7 @@ class Mailbox:
         elif self.type == Mailbox.IMAP:
             self.fetcher = imapfetcher.ImapFetcher(label, **kwargs)
         else:
-            raise ConfigurationError('Not a valid Mailbox type: %s' % typ)
+            raise ConfigurationError(f'Not a valid Mailbox type: {typ!s}')
 
     def get_attributes_to_store(self):
         """Return the list of attributes to save."""
