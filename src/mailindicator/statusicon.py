@@ -59,8 +59,7 @@ class StatusIcon:
     def _left_click_event(self, icon):
         logger.debug('StatusIcon clicked')
         # Thread safe
-        self.lock.acquire()
-        try:
+        with self.lock:
             for label in list(self.mailboxes.keys()):
                 mailbox = self.mailboxes[label]
                 if not mailbox.inerror:
@@ -76,22 +75,18 @@ class StatusIcon:
                     ignoreerrors += [mailbox.errormessage]
                     self.ignoreerrors[label] = ignoreerrors
                 del self.mailboxes[label]
-        finally:
-            self.lock.release()
 
         self._update_status()
 
     def _update_status(self):
         # Thread safe
-        self.lock.acquire()
-        try:
+        with self.lock:
             inerror = False
             newmail = False
             mb_summary = ''
             ms_summary = ''
             mb_errorsummary = ''
-            for label in self.mailboxes.keys():
-                mailbox = self.mailboxes[label]
+            for mailbox in self.mailboxes.values():
                 if mailbox.inerror:
                     inerror = True
                     mb_errorsummary = (
@@ -126,14 +121,10 @@ class StatusIcon:
 
             GObject.idle_add(self.statusicon.set_tooltip_text, tooltip_text)
 
-        finally:
-            self.lock.release()
-
     def set_mails(self, label, mails):
         """Set mails."""
         # Thread safe
-        self.lock.acquire()
-        try:
+        with self.lock:
             unread = 0
             if len(mails) > 0:
 
@@ -189,8 +180,6 @@ class StatusIcon:
                 logger.info('StatusIcon %s: No unread mail found', label)
                 if label in self.mailboxes:
                     del self.mailboxes[label]
-        finally:
-            self.lock.release()
 
         self._update_status()
 
@@ -198,8 +187,7 @@ class StatusIcon:
         """Set error."""
 
         # Thread safe
-        self.lock.acquire()
-        try:
+        with self.lock:
             if label in self.ignoreerrors and message in self.ignoreerrors[label]:
                 return
 
@@ -207,8 +195,6 @@ class StatusIcon:
             mailbox.inerror = True
             mailbox.errormessage = message
             self.mailboxes[label] = mailbox
-        finally:
-            self.lock.release()
 
         self._update_status()
 

@@ -20,8 +20,9 @@ class TestLocalmailboxfetcher(unittest.TestCase):
                 'TEST', mboxpath=mboxpath)
             with self.assertRaisesRegex(
                     NoSuchMailboxError,
-                    'The specified mailbox does not exist ' + mboxpath):
+                    'The specified mailbox does not exist ' + mboxpath) as error:
                 mboxfetcher.fetchmail()
+            self.assertIsInstance(error.exception.__cause__, NoSuchMailboxError)
 
     def testNotReadable(self):
         """Test for non readable mailbox"""

@@ -1,4 +1,5 @@
 """-"""
+
 from mailindicator import gmailfeedfetcher, localmailboxfetcher, imapfetcher
 from mailindicator import ConfigurationError
 
@@ -6,17 +7,17 @@ from mailindicator import ConfigurationError
 class Mailbox:
     """Mailbox."""
 
-    GMAILFEED = 'GMAILFEED'
-    LOCALMBOX = 'LOCALMBOX'
-    IMAP = 'IMAP'
-    IMAPSTARTTLS = 'IMAPSTARTTLS'
+    GMAILFEED = "GMAILFEED"
+    LOCALMBOX = "LOCALMBOX"
+    IMAP = "IMAP"
+    IMAPSTARTTLS = "IMAPSTARTTLS"
 
     def __init__(self, typ, label, sleep_time, **kwargs):
         self.type = typ
         self.label = label
         self.sleep_time = int(sleep_time)
-        if 'enabled' in kwargs:
-            self.enabled = (kwargs['enabled'].lower() != 'false')
+        if "enabled" in kwargs:
+            self.enabled = kwargs["enabled"].lower() != "false"
         else:
             self.enabled = True
 
@@ -27,12 +28,12 @@ class Mailbox:
         elif self.type == Mailbox.IMAP:
             self.fetcher = imapfetcher.ImapFetcher(label, **kwargs)
         else:
-            raise ConfigurationError(f'Not a valid Mailbox type: {typ!s}')
+            raise ConfigurationError(f"Not a valid Mailbox type: {typ!s}")
 
     def get_attributes_to_store(self):
         """Return the list of attributes to save."""
         attributes = self.__dict__.copy()
-        del attributes['type']
-        del attributes['label']
-        del attributes['fetcher']
+        del attributes["type"]
+        del attributes["label"]
+        del attributes["fetcher"]
         return attributes.items()
