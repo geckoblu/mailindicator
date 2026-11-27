@@ -1,3 +1,11 @@
+mailindicator (0.8.1) jammy; urgency=medium
+
+  * Update Python and Debian dependencies.
+  * Run the offline tests during the build.
+  * Align the application and package versions.
+
+ -- Alessio Piccoli <alepic@geckoblu.net>  Fri, 27 Nov 2026 18:41:32 +0100
+
 mailindicator (0.8) jammy; urgency=medium
 
   * Update package building

@@ -49,23 +49,22 @@ use `MAILINDICATOR_CA_FILE` for a custom CA certificate.
 
 ## Build debian package
 
-sudo aptitude install python3-setuptools build-essential devscripts debhelper dh-python
+Install the build tools and dependencies on the target Debian or Ubuntu release:
 
-### build .deb
+```sh
+sudo apt install build-essential devscripts debhelper dh-python python3-setuptools \
+    python3-gi python3-lxml python3-xdg
+```
 
-debuild -us -uc
+From the repository root, build the binary package:
 
+```sh
+debuild -us -uc -b
+```
 
-### with stdeb
-
-Reference: [Use stdeb to make Debian packages for a Python package](https://shallowsky.com/blog/programming/python-debian-packages-w-stdeb.html)
-
-sudo aptitude install python3-stdeb fakeroot dh-python build-essential
-
-python3 setup.py --command-packages=stdeb.command bdist_deb
-
-
-## References
-
-[Use stdeb to make Debian packages for a Python package](https://shallowsky.com/blog/programming/python-debian-packages-w-stdeb.html)
-[Packaging Python programs - DEB (and RPM) packages ](https://www.dlab.ninja/2015/11/packaging-python-programs-debian-and.html)
+The build runs the offline unit tests and writes the `.deb` into the parent
+directory. Inspect it with `dpkg-deb -I ../mailindicator_<version>_all.deb`,
+then install it with `sudo apt install ../mailindicator_<version>_all.deb`.
+Build in a clean environment for the target distribution when preparing a
+release. Update both `VERSION` in `src/mailindicator/__init__.py` and
+`debian/changelog` when changing the package version.
