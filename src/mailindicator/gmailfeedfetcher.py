@@ -1,3 +1,5 @@
+"""Fetch unread Gmail messages and convert their metadata to Mail objects."""
+
 from email.header import decode_header, make_header
 
 from mailindicator import ConfigurationError, Mail
@@ -19,6 +21,7 @@ class GMailFeedFetcher:
                 f'Missing required mailbox for : {label!s}') from err
 
     def fetchmail(self):
+        """Return unread Gmail messages with decoded sender and subject headers."""
 
         gmailoauth2 = GMailOAuth2(self.mailbox)
 

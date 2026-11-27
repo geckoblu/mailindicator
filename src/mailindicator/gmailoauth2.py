@@ -1,3 +1,5 @@
+"""Authorize Gmail access and retrieve unread message metadata."""
+
 import configparser
 from contextlib import contextmanager
 import errno
@@ -107,6 +109,7 @@ class _OAuthHTTPServer(HTTPServer):
 
 
 def get_HTTPServer():
+    """Create a loopback callback server on an available port."""
     for port in range(HTTP_SERVER_START_PORT, HTTP_SERVER_START_PORT + 100):
         try:
             server = _OAuthHTTPServer(('127.0.0.1', port), _Handler)
@@ -173,6 +176,7 @@ def _read_token_config(directory_fd):
 
 
 def load_refresh_token(mailbox):
+    """Return the stored refresh token for a mailbox, or None if absent."""
     with _token_store() as directory_fd:
         config = _read_token_config(directory_fd)
         if config is None:
@@ -181,6 +185,7 @@ def load_refresh_token(mailbox):
 
 
 def save_refresh_token(mailbox, refresh_token):
+    """Save a mailbox's refresh token atomically in private storage."""
     with _token_store() as directory_fd:
         config = _read_token_config(directory_fd)
         if config is None:
@@ -212,6 +217,7 @@ def save_refresh_token(mailbox, refresh_token):
 
 
 class GMailOAuth2:
+    """Authorize a mailbox and retrieve its unread Gmail messages."""
 
     def __init__(self, mailbox):
         self.mailbox = mailbox
@@ -219,6 +225,7 @@ class GMailOAuth2:
         self.server = None
 
     def read_feed(self):
+        """Return unread message metadata, authorizing if necessary."""
         refresh_token = load_refresh_token(self.mailbox)
         if refresh_token:
             rc = Client(
@@ -250,6 +257,7 @@ class GMailOAuth2:
             return data
 
     def request_new_token(self):
+        """Authorize in the browser, save the refresh token, and retrieve messages."""
 
         server = get_HTTPServer()
         try:
@@ -299,6 +307,7 @@ class _Handler(BaseHTTPRequestHandler):
         logger.debug('OAuth callback HTTP request')
 
     def do_GET(self):
+        """Route OAuth callback requests and reject other paths."""
         url = urlparse(self.path)
         if url.path == '/login/google':
             self.handle_google_login(parse_qs(url.query, keep_blank_values=True))
@@ -306,6 +315,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.respond(404, 'Not found')
 
     def respond(self, status, message):
+        """Send a non-cacheable plaintext callback response."""
         self.send_response(status)
         self.send_header('Content-type', 'text/plain; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
@@ -313,6 +323,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(message.encode(ENCODING_UTF8))
 
     def handle_google_login(self, data):
+        """Validate the callback and exchange its authorization code for tokens."""
         states = data.get('state', [])
         if (len(states) != 1 or not secrets.compare_digest(
                 states[0].encode(ENCODING_UTF8),
