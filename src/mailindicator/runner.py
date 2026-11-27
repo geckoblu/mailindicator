@@ -1,12 +1,12 @@
 """-"""
 import argparse
 import gi
+import logging
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk
 from gi.repository import Gdk
 
 import mailindicator.config as config
-import mailindicator.logging as logging
 from mailindicator.mailboxmonitor import MailboxMonitor
 from mailindicator.statusicon import StatusIcon
 
@@ -33,18 +33,22 @@ def main():
     args = _parse_cmdline()
 
     if args.debug:
-        logging.set_level(logging.DEBUG)
+        log_level = logging.DEBUG
     elif args.quiet:
-        logging.set_level(logging.NONE)
+        log_level = logging.ERROR
     else:
-        logging.set_level(logging.INFO)
+        log_level = logging.INFO
+    logging.basicConfig(
+        level=log_level,
+        format='%(levelname)s:%(name)s: %(message)s')
+    logger = logging.getLogger(__name__)
 
     if args.file:
         config.load(args.file)
     else:
         config.load()
 
-    logging.info("Mailindicator started.")
+    logger.info("Mailindicator started.")
 
     mailboxes = config.mailboxes
     monitors = []
@@ -65,4 +69,4 @@ def main():
         Gdk.threads_init()
         Gtk.main()
     else:
-        logging.info("No mailboxe configured. Exit.")
+        logger.info("No mailboxe configured. Exit.")

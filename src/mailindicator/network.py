@@ -1,7 +1,8 @@
 """-"""
 import socket
+import logging
 
-import mailindicator.logging as logging
+logger = logging.getLogger(__name__)
 
 
 def network_available():
@@ -12,5 +13,5 @@ def network_available():
         return True
     except OSError:
         pass
-    logging.info("No network available.")
+    logger.info("No network available.")
     return False

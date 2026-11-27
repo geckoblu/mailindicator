@@ -29,6 +29,14 @@ class AuthenticationError(Exception):
     """
 
 
+class ConfigurationError(ValueError):
+    """Raised when a mailbox or application configuration is invalid."""
+
+
+class GmailError(RuntimeError):
+    """Raised when a Gmail API or OAuth operation fails."""
+
+
 def strtobool(val):
     """Convert a string representation of truth to True or False.
 

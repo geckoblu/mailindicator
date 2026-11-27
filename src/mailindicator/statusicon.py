@@ -1,4 +1,5 @@
 """-"""
+import logging
 import threading
 import gi
 from gi.repository import GObject
@@ -7,7 +8,8 @@ gi.require_version('Notify', '0.7')
 from gi.repository import Notify
 
 from mailindicator import VERSION
-from mailindicator.logging import debug, info
+
+logger = logging.getLogger(__name__)
 
 
 class MB:
@@ -52,7 +54,7 @@ class StatusIcon:
             monitor.refresh()
 
     def _left_click_event(self, icon):
-        debug('StatusIcon clicked')
+        logger.debug('StatusIcon clicked')
         # Thread safe
         self.lock.acquire()
         try:
@@ -158,16 +160,19 @@ class StatusIcon:
                             notified = self.notified[label]
 
                             if mail.id not in notified:
-                                debug('StatusIcon %s: Mail not notified %s' % (label, mail))
+                                logger.debug('StatusIcon %s: Mail not notified %s',
+                                             label, mail)
                                 notified.append(mail.id)
                                 smr = smr.replace('<', '&lt;')
                                 smr = smr.replace('>', '&gt;')
                                 ntf = Notify.Notification.new('New Message', smr)
                                 ntf.show()
                             else:
-                                debug('StatusIcon %s: Mail already notified %s' % (label, mail))
+                                logger.debug('StatusIcon %s: Mail already notified %s',
+                                             label, mail)
                     else:
-                        debug('StatusIcon %s: Mail marked as read %s' % (label, mail))
+                        logger.debug('StatusIcon %s: Mail marked as read %s',
+                                     label, mail)
 
             if label in self.ignoreerrors:
                 del self.ignoreerrors[label]
@@ -179,7 +184,7 @@ class StatusIcon:
                 mailbox.summary = summary
                 self.mailboxes[label] = mailbox
             else:
-                info('StatusIcon %s: No unread mail found' % label)
+                logger.info('StatusIcon %s: No unread mail found', label)
                 if label in self.mailboxes:
                     del self.mailboxes[label]
         finally:
@@ -220,7 +225,7 @@ class StatusIcon:
         return itm
 
     def _right_click_event(self, icon, button, time):
-        debug('StatusIcon right click event')
+        logger.debug('StatusIcon right click event')
 
         if self.menu is None:
             menu = Gtk.Menu()
@@ -269,7 +274,7 @@ class StatusIcon:
         about_dialog.destroy()
 
     def _quit(self, widget):
-        info('StatusIcon: Quitting')
+        logger.info('StatusIcon: Quitting')
         import sys
         sys.exit(0)
 

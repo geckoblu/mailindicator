@@ -2,7 +2,7 @@
 from mailbox import NoSuchMailboxError
 import mailbox
 
-from mailindicator import Mail
+from mailindicator import ConfigurationError, Mail
 
 
 class LocalMailboxFetcher:
@@ -11,8 +11,9 @@ class LocalMailboxFetcher:
     def __init__(self, label, **kwargs):
         try:
             self.mboxpath = kwargs['mboxpath']
-        except KeyError:
-            raise Exception('Missing required mboxpath for : %s' % label)
+        except KeyError as err:
+            raise ConfigurationError(
+                'Missing required mboxpath for : %s' % label) from err
 
     def fetchmail(self):
         """Fetch mails from local mailbox"""

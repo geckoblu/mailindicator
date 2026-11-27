@@ -1,7 +1,9 @@
 """-"""
 from imaplib import IMAP4, IMAP4_SSL
 
-from mailindicator import Mail
+from mailindicator import AuthenticationError, ConfigurationError, Mail
+
+IMAP4Error = IMAP4.error
 
 
 class ImapFetcher:
@@ -11,18 +13,21 @@ class ImapFetcher:
 
         try:
             self.username = kwargs['username']
-        except KeyError:
-            raise Exception('Missing required username for : %s' % label)
+        except KeyError as err:
+            raise ConfigurationError(
+                'Missing required username for : %s' % label) from err
 
         try:
             self.passwd = kwargs['userpassword']
-        except KeyError:
-            raise Exception('Missing required userpassword for : %s' % label)
+        except KeyError as err:
+            raise ConfigurationError(
+                'Missing required userpassword for : %s' % label) from err
 
         try:
             self.host = kwargs['host']
-        except KeyError:
-            raise Exception('Missing required host for : %s' % label)
+        except KeyError as err:
+            raise ConfigurationError(
+                'Missing required host for : %s' % label) from err
 
         self.security = None
         if 'security' in kwargs:
@@ -34,7 +39,8 @@ class ImapFetcher:
             elif security == 'SSL/TLS':
                 self.security = 'SSL/TLS'
             else:
-                raise Exception('Wrong security parameter %s for : %s' % (security, label))
+                raise ConfigurationError(
+                    'Wrong security parameter %s for : %s' % (security, label))
 
         if 'port' in kwargs:
             self.port = kwargs['port']
@@ -54,7 +60,10 @@ class ImapFetcher:
             imap = IMAP4(self.host, self.port)
             if self.security == 'STARTTLS':
                 imap.starttls()
-        imap.login(self.username, self.passwd)
+        try:
+            imap.login(self.username, self.passwd)
+        except IMAP4Error as err:
+            raise AuthenticationError('IMAP authentication failed') from err
         imap.select(readonly=True)
 
         status, uids = imap.uid('SEARCH', 'UNSEEN')

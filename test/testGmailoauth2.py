@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
+from mailindicator import AuthenticationError
 from mailindicator.gmailoauth2 import (
     RESOURCE_ENDPOINT,
     SCOPE,
@@ -53,6 +54,17 @@ class TestGmailOAuth2(unittest.TestCase):
             BytesIO(b'{"error":{"message":"Gmail API is disabled"}}'))
 
         with self.assertRaisesRegex(RuntimeError, '403: Gmail API is disabled'):
+            GMailOAuth2('user@example.com').read_feed()
+
+    @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
+    @patch('mailindicator.gmailoauth2.Client')
+    def testUnauthorizedGmailApiResponseRaisesAuthenticationError(
+            self, client_class, _):
+        client_class.return_value.request.side_effect = HTTPError(
+            'https://gmail.googleapis.com/', 401, 'Unauthorized', {},
+            BytesIO(b'{"error":{"message":"Invalid credentials"}}'))
+
+        with self.assertRaisesRegex(AuthenticationError, '401: Invalid credentials'):
             GMailOAuth2('user@example.com').read_feed()
 
     @patch('mailindicator.gmailoauth2.webbrowser.open')

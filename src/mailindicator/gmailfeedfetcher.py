@@ -1,6 +1,6 @@
 from email.header import decode_header, make_header
 
-from mailindicator import Mail, AuthenticationError
+from mailindicator import ConfigurationError, Mail
 from mailindicator.gmailoauth2 import GMailOAuth2
 
 
@@ -14,8 +14,9 @@ class GMailFeedFetcher:
     def __init__(self, label, **kwargs):
         try:
             self.mailbox = kwargs['mailbox']
-        except KeyError:
-            raise Exception('Missing required mailbox for : %s' % label)
+        except KeyError as err:
+            raise ConfigurationError(
+                'Missing required mailbox for : %s' % label) from err
 
     def fetchmail(self):
 

@@ -1,5 +1,3 @@
-from contextlib import redirect_stderr
-from io import StringIO
 import unittest
 from unittest.mock import Mock, patch
 
@@ -10,7 +8,7 @@ from mailindicator.mailboxmonitor import MailboxMonitor
 class TestMailboxMonitorErrors(unittest.TestCase):
 
     @patch('mailindicator.mailboxmonitor.network_available', return_value=True)
-    def test_errors_are_printed_and_shown_in_icon(self, _):
+    def test_errors_are_logged_and_shown_in_icon(self, _):
         cases = [
             (RuntimeError('Gmail API HTTP 403: API disabled'),
              'Exception Gmail API HTTP 403: API disabled'),
@@ -20,10 +18,12 @@ class TestMailboxMonitorErrors(unittest.TestCase):
             with self.subTest(message=message):
                 icon = Mock()
                 monitor = MailboxMonitor(icon, 'GMAIL', 60, Mock(side_effect=exception))
-                stderr = StringIO()
-                with redirect_stderr(stderr):
+                with self.assertLogs(
+                        'mailindicator.mailboxmonitor', level='ERROR') as logs:
                     monitor.refresh()
-                self.assertIn('MailboxMonitor GMAIL: ' + message, stderr.getvalue())
+                self.assertIn(
+                    'MailboxMonitor GMAIL: ' + message,
+                    '\n'.join(logs.output))
                 icon.set_error.assert_called_once_with('GMAIL', message)
 
 

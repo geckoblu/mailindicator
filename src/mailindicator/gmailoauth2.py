@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 import webbrowser
 
 from mailindicator.sanction import Client, transport_headers
+from mailindicator import AuthenticationError, GmailError
 
 CLIENT_ID = '389343542305-2o2lhumlbomc29l6u5iucp9aoeue8pmi.apps.googleusercontent.com'
 CLIENT_SECRET = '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'
@@ -31,7 +32,8 @@ def _gmail_request(client, path):
             message = response['error']['message']
         except (ValueError, KeyError, TypeError):
             message = err.reason
-        raise RuntimeError('Gmail API HTTP %s: %s' % (err.code, message)) from err
+        error_type = AuthenticationError if err.code == 401 else GmailError
+        raise error_type('Gmail API HTTP %s: %s' % (err.code, message)) from err
 
 
 def _get_unread_messages(client):
@@ -196,9 +198,9 @@ class GMailOAuth2:
             server.server_close()
 
         if server.auth_error:
-            raise RuntimeError('Gmail authorization failed: %s' % server.auth_error)
+            raise GmailError('Gmail authorization failed: %s' % server.auth_error)
         if server.client is None:
-            raise RuntimeError('Gmail authorization did not complete')
+            raise GmailError('Gmail authorization did not complete')
         return _get_unread_messages(server.client)
 
 

@@ -1,5 +1,6 @@
 """-"""
 from mailindicator import gmailfeedfetcher, localmailboxfetcher, imapfetcher
+from mailindicator import ConfigurationError
 
 
 class Mailbox:
@@ -26,7 +27,7 @@ class Mailbox:
         elif self.type == Mailbox.IMAP:
             self.fetcher = imapfetcher.ImapFetcher(label, **kwargs)
         else:
-            raise Exception('Not a valid Mailbox type: %s' % typ)
+            raise ConfigurationError('Not a valid Mailbox type: %s' % typ)
 
     def get_attributes_to_store(self):
         """Return the list of attributes to save."""

@@ -1,10 +1,12 @@
 """-"""
+import logging
 import threading
 from gi.repository import GObject
 
-import mailindicator
-from mailindicator.logging import info, debug, debug_ex, error
+from mailindicator import AuthenticationError
 from mailindicator.network import network_available
+
+logger = logging.getLogger(__name__)
 
 
 class MailboxMonitor(threading.Thread):
@@ -28,7 +30,7 @@ class MailboxMonitor(threading.Thread):
     def refresh(self):
         """Refresh mailbox status."""
 
-        info('MailboxMonitor %s: refresh.' % self.label)
+        logger.info('MailboxMonitor %s: refresh.', self.label)
 
         if network_available():
             # pylint: disable=broad-except
@@ -36,19 +38,21 @@ class MailboxMonitor(threading.Thread):
                 mails = self.fetchmail()
 
                 if len(mails) > 0:
-                    debug('MailboxMonitor %s: %s Mail found' % (self.label, len(mails)))
+                    logger.debug('MailboxMonitor %s: %s Mail found',
+                                 self.label, len(mails))
                 else:
-                    debug('MailboxMonitor %s: No Mail found' % self.label)
+                    logger.debug('MailboxMonitor %s: No Mail found', self.label)
 
                 self.status_icon.set_mails(self.label, mails)
-            except mailindicator.AuthenticationError as ex:
+            except AuthenticationError:
                 message = 'Login failed, wrong user or password.'
-                error('MailboxMonitor %s: %s' % (self.label, message))
+                logger.error('MailboxMonitor %s: %s', self.label, message)
                 self.status_icon.set_error(self.label, message)
             except Exception as ex:
-                debug_ex()
                 message = 'Exception %s' % str(ex)
-                error('MailboxMonitor %s: %s' % (self.label, message))
+                logger.error('MailboxMonitor %s: %s', self.label, message)
+                logger.debug('MailboxMonitor %s: fetch traceback', self.label,
+                             exc_info=True)
                 self.status_icon.set_error(self.label, message)
         else:
-            info('MailboxMonitor %s: Network not available' % self.label)
+            logger.info('MailboxMonitor %s: Network not available', self.label)

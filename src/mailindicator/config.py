@@ -4,6 +4,7 @@ import xdg.BaseDirectory
 
 import lxml.etree as etree  # @UnresolvedImport : Just a problem with pydev, it is defined
 from mailindicator.mimailbox import Mailbox
+from mailindicator import ConfigurationError
 
 
 XDG_RESOURCE = 'mailindicator'
@@ -40,7 +41,7 @@ def save(conffile=None):
         tree = _create_elementtree()
         tree.write(conffile, xml_declaration=True, pretty_print=True)
     else:
-        raise Exception('No conffile found.')
+        raise ConfigurationError('No conffile found.')
 
 
 def _parse_elementtree(tree):
