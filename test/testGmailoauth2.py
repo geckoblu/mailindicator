@@ -1,15 +1,27 @@
+from concurrent.futures import ThreadPoolExecutor
+import configparser
+import errno
+from http.client import HTTPConnection
 from io import BytesIO
 import os
+from queue import Queue
+import socket
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlencode, urlparse
 
-from mailindicator import AuthenticationError
+from mailindicator import AuthenticationError, GmailError
 from mailindicator.gmailoauth2 import (
+    Client,
     RESOURCE_ENDPOINT,
     SCOPE,
     GMailOAuth2,
+    _Handler,
+    _OAuthHTTPServer,
+    get_HTTPServer,
     load_refresh_token,
     save_refresh_token,
 )
@@ -46,6 +58,16 @@ class TestGmailOAuth2(unittest.TestCase):
                 save_refresh_token('user@example.com', 'test-token')
                 self.assertEqual(load_refresh_token('user@example.com'), 'test-token')
 
+    def testTokenReadFailureDoesNotOverwriteExistingTokens(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                save_refresh_token('first@example.com', 'existing-token')
+                with patch.object(configparser.ConfigParser, 'read_file',
+                                  side_effect=PermissionError('read failed')):
+                    with self.assertRaises(PermissionError):
+                        save_refresh_token('second@example.com', 'new-token')
+                self.assertEqual(load_refresh_token('first@example.com'), 'existing-token')
+
     @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
     @patch('mailindicator.gmailoauth2.Client')
     def testGmailApiErrorIncludesGoogleMessage(self, client_class, _):
@@ -67,6 +89,36 @@ class TestGmailOAuth2(unittest.TestCase):
         with self.assertRaisesRegex(AuthenticationError, '401: Invalid credentials'):
             GMailOAuth2('user@example.com').read_feed()
 
+    @patch('mailindicator.gmailoauth2.GMailOAuth2.request_new_token')
+    @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
+    @patch('mailindicator.gmailoauth2.Client')
+    def testOnlyRevokedRefreshTokenStartsAuthorization(
+            self, client_class, _, request_new_token):
+        client_class.return_value.request_token.side_effect = HTTPError(
+            'https://example.com/', 400, 'Bad Request', {},
+            BytesIO(b'{"error":"invalid_grant"}'))
+
+        GMailOAuth2('user@example.com').read_feed()
+
+        request_new_token.assert_called_once_with()
+
+    @patch('mailindicator.gmailoauth2.GMailOAuth2.request_new_token')
+    @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
+    @patch('mailindicator.gmailoauth2.Client')
+    def testRefreshFailureDoesNotStartAuthorization(
+            self, client_class, _, request_new_token):
+        for status, response in (
+                (503, b'{"error":"temporarily_unavailable"}'),
+                (400, b'{"error":"invalid_client"}'),
+                (400, b'not-json')):
+            with self.subTest(status=status, response=response):
+                client_class.return_value.request_token.side_effect = HTTPError(
+                    'https://example.com/', status, 'Failed', {}, BytesIO(response))
+                with self.assertRaisesRegex(
+                        GmailError, 'token refresh failed.*%s' % status):
+                    GMailOAuth2('user@example.com').read_feed()
+                request_new_token.assert_not_called()
+
     @patch('mailindicator.gmailoauth2.webbrowser.open')
     @patch('mailindicator.gmailoauth2.Client')
     @patch('mailindicator.gmailoauth2.get_HTTPServer')
@@ -82,6 +134,27 @@ class TestGmailOAuth2(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '403: Gmail API is disabled'):
             GMailOAuth2('user@example.com').request_new_token()
         server.server_close.assert_called_once()
+
+    @patch('mailindicator.gmailoauth2.webbrowser.open', return_value=False)
+    @patch('mailindicator.gmailoauth2.get_HTTPServer')
+    def testBrowserFailureClosesServer(self, get_server, _):
+        with self.assertRaisesRegex(GmailError, 'Could not open browser'):
+            GMailOAuth2('user@example.com').request_new_token()
+        get_server.return_value.server_close.assert_called_once()
+
+    @patch('mailindicator.gmailoauth2._OAuthHTTPServer')
+    def testServerPortErrorsAreExplicit(self, server_class):
+        server_class.side_effect = OSError(errno.EADDRINUSE, 'address in use')
+        with self.assertRaisesRegex(GmailError, 'no available port'):
+            get_HTTPServer()
+        self.assertEqual(server_class.call_count, 100)
+        server_class.assert_any_call(('127.0.0.1', 8088), _Handler)
+
+        server_class.reset_mock()
+        server_class.side_effect = OSError(errno.EACCES, 'permission denied')
+        with self.assertRaisesRegex(GmailError, 'Could not start'):
+            get_HTTPServer()
+        self.assertEqual(server_class.call_count, 1)
 
     @patch('mailindicator.gmailfeedfetcher.GMailOAuth2')
     def testFetcherBuildsMailFromGmailApiHeaders(self, oauth_class):
@@ -103,6 +176,170 @@ class TestGmailOAuth2(unittest.TestCase):
         self.assertEqual(mails[0].mfrom, 'Sender <sender@example.com>')
         self.assertEqual(mails[0].subject, 'Café')
         self.assertEqual(mails[0].date, 'Fri, 27 Nov 2026 12:00:00 +0100')
+
+
+class TestOAuthCallback(unittest.TestCase):
+    def setUp(self):
+        self.server = _OAuthHTTPServer(('127.0.0.1', 0), _Handler)
+        self.addCleanup(self.server.server_close)
+        self.auth_urls = Queue()
+        self.patches = [
+            patch('mailindicator.gmailoauth2.get_HTTPServer', return_value=self.server),
+            patch('mailindicator.gmailoauth2.AUTHORIZATION_TIMEOUT', 2),
+            patch('mailindicator.gmailoauth2.webbrowser.open',
+                  side_effect=lambda url, **kwargs: self.auth_urls.put(url) or True),
+            patch('mailindicator.gmailoauth2._get_unread_messages', return_value=[]),
+            patch('mailindicator.gmailoauth2.save_refresh_token'),
+        ]
+        for patcher in self.patches:
+            mock = patcher.start()
+            if patcher is self.patches[-1]:
+                self.save_token = mock
+            self.addCleanup(patcher.stop)
+
+    def request(self, path):
+        connection = HTTPConnection('127.0.0.1', self.server.server_port, timeout=2)
+        try:
+            connection.request('GET', path)
+            response = connection.getresponse()
+            response.read()
+            return response.status
+        finally:
+            connection.close()
+
+    def start_authorization(self, executor):
+        future = executor.submit(GMailOAuth2('user@example.com').request_new_token)
+        auth_url = self.auth_urls.get(timeout=2)
+        state = parse_qs(urlparse(auth_url).query)['state'][0]
+        return future, state
+
+    def test_invalid_requests_do_not_complete_authorization(self):
+        def exchange(client, **kwargs):
+            client.access_token = 'access'
+            client.refresh_token = 'refresh'
+
+        with patch.object(Client, 'request_token', autospec=True,
+                          side_effect=exchange) as request_token:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future, state = self.start_authorization(executor)
+                self.assertEqual(self.request('/favicon.ico'), 404)
+                self.assertEqual(self.request('/login/google?code=bad'), 400)
+                self.assertEqual(self.request('/login/google?' + urlencode({
+                    'state': 'wrong', 'code': 'bad'})), 400)
+                self.assertEqual(self.request('/login/google?' + urlencode({
+                    'state': 'wrong', 'error': 'access_denied'})), 400)
+                self.assertEqual(self.request('/login/google?' + urlencode({
+                    'state': 'é', 'code': 'bad'})), 400)
+                self.assertEqual(self.request('/login/google?' + urlencode([
+                    ('state', state), ('state', state), ('code', 'bad')])), 400)
+                self.assertEqual(self.request('/login/google?' + urlencode({
+                    'state': state})), 400)
+                request_token.assert_not_called()
+                self.assertEqual(self.request('/login/google?' + urlencode({
+                    'state': state, 'code': 'good'})), 200)
+                self.assertEqual(future.result(timeout=2), [])
+                self.assertEqual(request_token.call_count, 1)
+                self.assertEqual(request_token.call_args.kwargs['code'], 'good')
+                self.save_token.assert_called_once_with('user@example.com', 'refresh')
+
+    def test_callback_logs_do_not_include_code_or_state(self):
+        def exchange(client, **kwargs):
+            client.access_token = 'access'
+            client.refresh_token = 'refresh'
+
+        with patch.object(Client, 'request_token', autospec=True, side_effect=exchange):
+            with self.assertLogs('mailindicator.gmailoauth2', level='DEBUG') as logs:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    future, state = self.start_authorization(executor)
+                    self.assertEqual(self.request('/login/google?' + urlencode({
+                        'state': state, 'code': 'sensitive-code'})), 200)
+                    self.assertEqual(future.result(timeout=2), [])
+            output = '\n'.join(logs.output)
+            self.assertNotIn(state, output)
+            self.assertNotIn('sensitive-code', output)
+
+    def test_valid_denial_is_reported(self):
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future, state = self.start_authorization(executor)
+            self.assertEqual(self.request('/login/google?' + urlencode({
+                'state': state, 'error': 'access_denied'})), 400)
+            with self.assertRaisesRegex(GmailError, 'Google denied authorization'):
+                future.result(timeout=2)
+
+    def test_token_exchange_failure_is_reported(self):
+        with patch.object(Client, 'request_token', side_effect=HTTPError(
+                'https://example.com/', 400, 'Bad Request', {}, BytesIO())):
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future, state = self.start_authorization(executor)
+                self.assertEqual(self.request('/login/google?' + urlencode({
+                    'state': state, 'code': 'good'})), 500)
+                with self.assertRaisesRegex(GmailError, 'HTTP Error 400'):
+                    future.result(timeout=2)
+
+    def test_missing_refresh_token_is_not_saved(self):
+        def exchange(client, **kwargs):
+            client.access_token = 'access'
+
+        with patch.object(Client, 'request_token', autospec=True, side_effect=exchange):
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future, state = self.start_authorization(executor)
+                self.assertEqual(self.request('/login/google?' + urlencode({
+                    'state': state, 'code': 'good'})), 500)
+                with self.assertRaisesRegex(GmailError, 'required tokens'):
+                    future.result(timeout=2)
+                self.save_token.assert_not_called()
+
+    def test_unexpected_exchange_error_is_logged_and_reported(self):
+        with patch.object(Client, 'request_token', side_effect=TypeError('bad response')):
+            with self.assertLogs('mailindicator.gmailoauth2', level='ERROR') as logs:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    future, state = self.start_authorization(executor)
+                    self.assertEqual(self.request('/login/google?' + urlencode({
+                        'state': state, 'code': 'good'})), 500)
+                    with self.assertRaisesRegex(GmailError, 'Unexpected error'):
+                        future.result(timeout=2)
+            self.assertIn('TypeError: bad response', '\n'.join(logs.output))
+
+    def test_authorization_times_out_without_callback(self):
+        with patch('mailindicator.gmailoauth2.AUTHORIZATION_TIMEOUT', 0.1):
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future, _ = self.start_authorization(executor)
+                with self.assertRaisesRegex(GmailError, 'timed out'):
+                    future.result(timeout=2)
+
+    def test_incomplete_request_cannot_block_authorization_indefinitely(self):
+        with patch('mailindicator.gmailoauth2.AUTHORIZATION_TIMEOUT', 0.2):
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future, _ = self.start_authorization(executor)
+                with socket.create_connection(
+                        ('127.0.0.1', self.server.server_port), timeout=1) as connection:
+                    connection.sendall(b'GET /')
+                    with self.assertRaisesRegex(GmailError, 'timed out'):
+                        future.result(timeout=2)
+
+    def test_slow_request_cannot_extend_callback_deadline(self):
+        stopped = threading.Event()
+        with patch('mailindicator.gmailoauth2.AUTHORIZATION_TIMEOUT', 0.2):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                future, _ = self.start_authorization(executor)
+                with socket.create_connection(
+                        ('127.0.0.1', self.server.server_port), timeout=1) as connection:
+                    connection.sendall(b'GET /')
+
+                    def send_slowly():
+                        while not stopped.wait(0.02):
+                            try:
+                                connection.sendall(b'a')
+                            except OSError:
+                                return
+
+                    sender = executor.submit(send_slowly)
+                    try:
+                        with self.assertRaisesRegex(GmailError, 'timed out'):
+                            future.result(timeout=1)
+                    finally:
+                        stopped.set()
+                        sender.result(timeout=1)
 
 
 if __name__ == '__main__':

@@ -20,6 +20,13 @@ existing access from your Google Account's third-party connections before
 authorizing again. The app requests a new read-only token and does not reuse
 the previously stored full-access token.
 
+For new authorizations, the callback server listens only on `127.0.0.1` and
+verifies an OAuth state value. It waits up to five minutes for the browser
+callback. Invalid or unrelated requests do not complete the authorization.
+The subsequent token exchange is subject to normal network behavior.
+If the refresh token has been revoked, the app requests authorization again;
+other token refresh errors are reported instead of reopening the browser.
+
 
 ## Installation
 
