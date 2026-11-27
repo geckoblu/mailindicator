@@ -2,12 +2,15 @@
 import logging
 import threading
 import gi
+
+gi.require_version('Notify', '0.7')
+# pylint: disable=wrong-import-position
 from gi.repository import GObject
 from gi.repository import Gtk
-gi.require_version('Notify', '0.7')
 from gi.repository import Notify
 
 from mailindicator import VERSION
+# pylint: enable=wrong-import-position
 
 logger = logging.getLogger(__name__)
 

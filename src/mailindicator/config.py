@@ -2,7 +2,7 @@
 import os
 import xdg.BaseDirectory
 
-import lxml.etree as etree  # @UnresolvedImport : Just a problem with pydev, it is defined
+from lxml import etree
 from mailindicator.mimailbox import Mailbox
 from mailindicator import ConfigurationError
 

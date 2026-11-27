@@ -1,13 +1,17 @@
 """-"""
 import argparse
-import gi
 import logging
+
+import gi
+
 gi.require_version('Gtk', '3.0')
+# pylint: disable=wrong-import-position
 from gi.repository import Gtk
 
-import mailindicator.config as config
+from mailindicator import config
 from mailindicator.mailboxmonitor import MailboxMonitor
 from mailindicator.statusicon import StatusIcon
+# pylint: enable=wrong-import-position
 
 
 def _parse_cmdline():
