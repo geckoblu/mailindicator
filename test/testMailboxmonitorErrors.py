@@ -7,12 +7,12 @@ from mailindicator.mailboxmonitor import MailboxMonitor
 
 class TestMailboxMonitorErrors(unittest.TestCase):
 
-    @patch('mailindicator.mailboxmonitor.network_available', return_value=True)
-    def test_errors_are_logged_and_shown_in_icon(self, _):
+    def test_errors_are_logged_and_shown_in_icon(self):
         cases = [
             (RuntimeError('Gmail API HTTP 403: API disabled'),
              'Exception Gmail API HTTP 403: API disabled'),
             (AuthenticationError(), 'Login failed, wrong user or password.'),
+            (OSError('Connection refused'), 'Exception Connection refused'),
         ]
         for exception, message in cases:
             with self.subTest(message=message):

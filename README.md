@@ -6,7 +6,15 @@ http://www.geckoblu.net/html/mailindicator.html
 
 Automatic and manual mailbox checks run in background workers, keeping the
 interface responsive. Refresh requests for a mailbox are combined while a
-check is already in progress.
+check is already in progress. Each mailbox is checked directly: local mail
+does not require a network connection, and connection failures are reported.
+
+## IMAP TLS
+
+For `SSL/TLS` and `STARTTLS` connections, the server certificate and hostname
+are verified against the system's trusted certificate authorities. Install a
+private CA in the system trust store if needed, and configure the mailbox host
+to match the certificate. Connections configured with `NONE` are not encrypted.
 
 
 ## Gmail permissions
@@ -46,6 +54,9 @@ Run the offline unit tests from the repository root:
 ```sh
 PYTHONPATH=src:test python3 -m unittest discover -s test -p 'test*.py'
 ```
+
+The local IMAP TLS handshake test additionally requires the `openssl` command;
+it is skipped if that command is unavailable.
 
 External-service tests are kept in `test/integration` and are not included in
 the default discovery. Run them explicitly with

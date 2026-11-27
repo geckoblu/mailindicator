@@ -4,7 +4,6 @@ import threading
 from gi.repository import GLib
 
 from mailindicator import AuthenticationError
-from mailindicator.network import network_available
 
 logger = logging.getLogger(__name__)
 
@@ -50,27 +49,24 @@ class MailboxMonitor(threading.Thread):
 
         logger.info('MailboxMonitor %s: refresh.', self.label)
 
-        if network_available():
-            # pylint: disable=broad-except
-            try:
-                mails = self.fetchmail()
+        # pylint: disable=broad-except
+        try:
+            mails = self.fetchmail()
 
-                if len(mails) > 0:
-                    logger.debug('MailboxMonitor %s: %s Mail found',
-                                 self.label, len(mails))
-                else:
-                    logger.debug('MailboxMonitor %s: No Mail found', self.label)
+            if len(mails) > 0:
+                logger.debug('MailboxMonitor %s: %s Mail found',
+                             self.label, len(mails))
+            else:
+                logger.debug('MailboxMonitor %s: No Mail found', self.label)
 
-                GLib.idle_add(self._deliver, self.status_icon.set_mails, self.label, mails)
-            except AuthenticationError:
-                message = 'Login failed, wrong user or password.'
-                logger.error('MailboxMonitor %s: %s', self.label, message)
-                GLib.idle_add(self._deliver, self.status_icon.set_error, self.label, message)
-            except Exception as ex:
-                message = 'Exception %s' % str(ex)
-                logger.error('MailboxMonitor %s: %s', self.label, message)
-                logger.debug('MailboxMonitor %s: fetch traceback', self.label,
-                             exc_info=True)
-                GLib.idle_add(self._deliver, self.status_icon.set_error, self.label, message)
-        else:
-            logger.info('MailboxMonitor %s: Network not available', self.label)
+            GLib.idle_add(self._deliver, self.status_icon.set_mails, self.label, mails)
+        except AuthenticationError:
+            message = 'Login failed, wrong user or password.'
+            logger.error('MailboxMonitor %s: %s', self.label, message)
+            GLib.idle_add(self._deliver, self.status_icon.set_error, self.label, message)
+        except Exception as ex:
+            message = 'Exception %s' % str(ex)
+            logger.error('MailboxMonitor %s: %s', self.label, message)
+            logger.debug('MailboxMonitor %s: fetch traceback', self.label,
+                         exc_info=True)
+            GLib.idle_add(self._deliver, self.status_icon.set_error, self.label, message)
