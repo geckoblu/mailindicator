@@ -1,12 +1,14 @@
 import configparser
+from contextlib import contextmanager
 import errno
+import fcntl
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import json
 import logging
 import os
 import secrets
 import socket
-import sys
+import stat
 import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -116,64 +118,97 @@ def get_HTTPServer():
     raise GmailError('Could not start OAuth callback server: no available port')
 
 
-def _get_refresh_token_path():
+def _open_private_file(directory_fd, name, flags):
+    fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600,
+                 dir_fd=directory_fd)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_nlink != 1):
+            raise PermissionError(f'Unsafe refresh token storage file: {name}')
+        os.fchmod(fd, 0o600)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+@contextmanager
+def _token_store():
     userhome = os.path.expanduser('~')
     xdg_state_home = os.environ.get('XDG_STATE_HOME') or \
         os.path.join(userhome, '.local', 'state')
     statedir = os.path.join(xdg_state_home, 'mailindicator')
-    if not os.path.isdir(statedir):
-        os.makedirs(statedir)
-    return os.path.join(statedir, 'refresh_token')
+    os.makedirs(statedir, mode=0o700, exist_ok=True)
+    directory_fd = os.open(statedir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(directory_fd).st_uid != os.geteuid():
+            raise PermissionError('Refresh token directory is not owned by the current user')
+        os.fchmod(directory_fd, 0o700)
+        lock_fd = _open_private_file(directory_fd, 'refresh_token.lock',
+                                     os.O_RDWR | os.O_CREAT)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            yield directory_fd
+        finally:
+            os.close(lock_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _read_token_config(directory_fd):
+    config = configparser.ConfigParser(interpolation=None)
+    try:
+        fd = _open_private_file(directory_fd, 'refresh_token', os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, 'r', encoding=ENCODING_UTF8) as configfile:
+        try:
+            config.read_file(configfile)
+        except (configparser.Error, UnicodeDecodeError):
+            raise GmailError('Invalid refresh token file') from None
+    if not config.has_section('tokens'):
+        raise GmailError('Missing tokens section in refresh token file')
+    return config
 
 
 def load_refresh_token(mailbox):
-    config = configparser.ConfigParser()
-    tokenpath = _get_refresh_token_path()
-    if os.path.exists(tokenpath):
-        try:
-            with open(tokenpath, 'r') as configfile:
-                config.read_file(configfile)
-            tokens = config['tokens']
-        except IOError as err:
-            sys.stderr.write(f'WARNING: "{err.strerror!s}" on opening {tokenpath}\n')
+    with _token_store() as directory_fd:
+        config = _read_token_config(directory_fd)
+        if config is None:
             return None
-        except KeyError as kerr:
-            sys.stderr.write(f'WARNING: Missing section {kerr!s} on config file {tokenpath}\n')
-            return None
-
-        try:
-            return tokens[TOKEN_KEY_PREFIX + mailbox]
-        except KeyError as kerr:
-            # Silently ignore this, this will request another token
-            # TODO: log this?
-            # sys.stderr.write("WARNING: Missing refresh token for '%s' on config file %s\n" % (mailbox, tokenpath))
-            return None
-
-    else:
-        return None
+        return config['tokens'].get(TOKEN_KEY_PREFIX + mailbox)
 
 
 def save_refresh_token(mailbox, refresh_token):
-    config = configparser.ConfigParser()
-    tokenpath = _get_refresh_token_path()
-
-    if os.path.exists(tokenpath):
-        with open(tokenpath, 'r') as configfile:
-            config.read_file(configfile)
-
-        try:
-            config['tokens']
-        except KeyError:
+    with _token_store() as directory_fd:
+        config = _read_token_config(directory_fd)
+        if config is None:
+            config = configparser.ConfigParser(interpolation=None)
             config.add_section('tokens')
-    else:
-        config.add_section('tokens')
-
-    if config.has_option('tokens', mailbox):
         config.remove_option('tokens', mailbox)
-    config.set('tokens', TOKEN_KEY_PREFIX + mailbox, refresh_token)
+        config.set('tokens', TOKEN_KEY_PREFIX + mailbox, refresh_token)
 
-    with open(tokenpath, 'w') as configfile:
-        config.write(configfile)
+        temp_name = f'.refresh_token.{secrets.token_hex(16)}.tmp'
+        fd = os.open(temp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=directory_fd)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, 'w', encoding=ENCODING_UTF8) as configfile:
+                fd = None
+                config.write(configfile)
+                configfile.flush()
+                os.fsync(configfile.fileno())
+            os.replace(temp_name, 'refresh_token',
+                       src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+            os.fsync(directory_fd)
+        finally:
+            if fd is not None:
+                os.close(fd)
+            try:
+                os.unlink(temp_name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
 
 
 class GMailOAuth2:

@@ -39,6 +39,16 @@ The subsequent token exchange is subject to normal network behavior.
 If the refresh token has been revoked, the app requests authorization again;
 other token refresh errors are reported instead of reopening the browser.
 
+Refresh tokens are stored as plaintext in
+`$XDG_STATE_HOME/mailindicator/refresh_token`, or
+`~/.local/state/mailindicator/refresh_token` when `XDG_STATE_HOME` is unset.
+The app restricts the storage directory to mode `0700` and the token and lock
+files to `0600`, including existing files, and writes tokens atomically.
+Unsafe files and storage errors are reported rather than silently triggering
+reauthorization. These permissions do not protect tokens from processes
+running as the same user or from administrators. Protect backups as well, and
+revoke the app's access through your Google Account if a token was exposed.
+
 
 ## Installation
 

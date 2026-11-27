@@ -6,6 +6,9 @@ from io import BytesIO
 import os
 from queue import Queue
 import socket
+import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -57,6 +60,174 @@ class TestGmailOAuth2(unittest.TestCase):
             with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
                 save_refresh_token('user@example.com', 'test-token')
                 self.assertEqual(load_refresh_token('user@example.com'), 'test-token')
+
+    def testTokenIsPrivateDuringAndAfterWriteWithPermissiveUmask(self):
+        script = """
+import configparser
+import os
+import stat
+from unittest.mock import patch
+from mailindicator.gmailoauth2 import save_refresh_token
+
+os.umask(0)
+original = configparser.ConfigParser.write
+def checked_write(config, stream, *args, **kwargs):
+    assert stat.S_IMODE(os.fstat(stream.fileno()).st_mode) == 0o600
+    return original(config, stream, *args, **kwargs)
+with patch.object(configparser.ConfigParser, 'write', checked_write):
+    save_refresh_token('user@example.com', 'test-token')
+"""
+        with tempfile.TemporaryDirectory() as state_dir:
+            env = os.environ.copy()
+            env['XDG_STATE_HOME'] = state_dir
+            subprocess.run([sys.executable, '-c', script], env=env, check=True, timeout=10)
+            directory = os.path.join(state_dir, 'mailindicator')
+            self.assertEqual(stat.S_IMODE(os.stat(directory).st_mode), 0o700)
+            self.assertEqual(
+                stat.S_IMODE(os.stat(os.path.join(directory, 'refresh_token')).st_mode), 0o600)
+            self.assertEqual(
+                stat.S_IMODE(os.stat(os.path.join(directory, 'refresh_token.lock')).st_mode),
+                0o600)
+
+    def testExistingTokenPermissionsAreRepairedOnRead(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                save_refresh_token('user@example.com', 'test-token')
+                directory = os.path.join(state_dir, 'mailindicator')
+                tokenpath = os.path.join(directory, 'refresh_token')
+                os.chmod(directory, 0o777)
+                os.chmod(tokenpath, 0o644)
+
+                self.assertEqual(load_refresh_token('user@example.com'), 'test-token')
+                self.assertEqual(stat.S_IMODE(os.stat(directory).st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(os.stat(tokenpath).st_mode), 0o600)
+
+    def testPermissionFailureIsReportedInsteadOfReauthorization(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                save_refresh_token('user@example.com', 'test-token')
+                with patch('mailindicator.gmailoauth2.os.fchmod',
+                           side_effect=PermissionError('cannot secure storage')):
+                    with patch.object(GMailOAuth2, 'request_new_token') as request_new_token:
+                        with self.assertRaisesRegex(PermissionError, 'cannot secure storage'):
+                            GMailOAuth2('user@example.com').read_feed()
+                        request_new_token.assert_not_called()
+
+    def testSymlinkedTokenAndDirectoryAreRejected(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                target = os.path.join(state_dir, 'target')
+                with open(target, 'w', encoding='utf-8') as file:
+                    file.write('untouched')
+                os.chmod(target, 0o644)
+                directory = os.path.join(state_dir, 'mailindicator')
+                os.mkdir(directory, 0o700)
+                os.symlink(target, os.path.join(directory, 'refresh_token'))
+
+                for operation in (lambda: load_refresh_token('user@example.com'),
+                                  lambda: save_refresh_token('user@example.com', 'new-token')):
+                    with self.assertRaises(OSError):
+                        operation()
+                with open(target, encoding='utf-8') as file:
+                    self.assertEqual(file.read(), 'untouched')
+                self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o644)
+
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                target = os.path.join(state_dir, 'target')
+                os.mkdir(target, 0o755)
+                os.symlink(target, os.path.join(state_dir, 'mailindicator'))
+                with self.assertRaises(OSError):
+                    save_refresh_token('user@example.com', 'new-token')
+                self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o755)
+                self.assertEqual(os.listdir(target), [])
+
+    def testHardLinksAndNonRegularFilesAreRejected(self):
+        for name in ('refresh_token', 'refresh_token.lock'):
+            for kind in ('hardlink', 'fifo'):
+                with self.subTest(name=name, kind=kind), tempfile.TemporaryDirectory() as state_dir:
+                    with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                        directory = os.path.join(state_dir, 'mailindicator')
+                        os.mkdir(directory, 0o700)
+                        path = os.path.join(directory, name)
+                        target = os.path.join(state_dir, 'target')
+                        if kind == 'hardlink':
+                            with open(target, 'w', encoding='utf-8') as file:
+                                file.write('untouched')
+                            os.chmod(target, 0o644)
+                            os.link(target, path)
+                        else:
+                            os.mkfifo(path, 0o600)
+                        with self.assertRaises(PermissionError):
+                            save_refresh_token('user@example.com', 'new-token')
+                        if kind == 'hardlink':
+                            with open(target, encoding='utf-8') as file:
+                                self.assertEqual(file.read(), 'untouched')
+                            self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o644)
+
+    def testMalformedTokenFileIsReportedWithoutExposingContent(self):
+        for contents in ('secret-without-a-section', '[other]\nvalue = secret', '[tokens]\ninvalid'):
+            with self.subTest(contents=contents), tempfile.TemporaryDirectory() as state_dir:
+                with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                    directory = os.path.join(state_dir, 'mailindicator')
+                    os.mkdir(directory, 0o700)
+                    tokenpath = os.path.join(directory, 'refresh_token')
+                    with open(tokenpath, 'w', encoding='utf-8') as file:
+                        file.write(contents)
+                    with patch.object(GMailOAuth2, 'request_new_token') as request_new_token:
+                        with self.assertRaises(GmailError) as error:
+                            GMailOAuth2('user@example.com').read_feed()
+                        self.assertNotIn('secret', str(error.exception))
+                        request_new_token.assert_not_called()
+                    with self.assertRaises(GmailError):
+                        save_refresh_token('user@example.com', 'new-token')
+                    with open(tokenpath, encoding='utf-8') as file:
+                        self.assertEqual(file.read(), contents)
+
+    def testSavingRemovesLegacyTokenAndPreservesOtherMailboxes(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                directory = os.path.join(state_dir, 'mailindicator')
+                os.mkdir(directory, 0o700)
+                tokenpath = os.path.join(directory, 'refresh_token')
+                with open(tokenpath, 'w', encoding='utf-8') as file:
+                    file.write('[tokens]\nuser@example.com = old-token\n'
+                               'gmail_readonly_other@example.com = other-token\n')
+                save_refresh_token('user@example.com', 'new%token')
+                self.assertEqual(load_refresh_token('user@example.com'), 'new%token')
+                self.assertEqual(load_refresh_token('other@example.com'), 'other-token')
+                with open(tokenpath, encoding='utf-8') as file:
+                    self.assertNotIn('old-token', file.read())
+
+    def testFailedAtomicSavePreservesExistingToken(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                save_refresh_token('user@example.com', 'old-token')
+                with patch('mailindicator.gmailoauth2.os.replace',
+                           side_effect=OSError('replace failed')):
+                    with self.assertRaisesRegex(OSError, 'replace failed'):
+                        save_refresh_token('user@example.com', 'new-token')
+                self.assertEqual(load_refresh_token('user@example.com'), 'old-token')
+                self.assertEqual(
+                    set(os.listdir(os.path.join(state_dir, 'mailindicator'))),
+                    {'refresh_token', 'refresh_token.lock'})
+
+    def testConcurrentSavesPreserveAllMailboxes(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                barrier = threading.Barrier(6)
+
+                def save(index):
+                    barrier.wait(timeout=5)
+                    save_refresh_token(f'user{index}@example.com', f'token-{index}')
+
+                with ThreadPoolExecutor(max_workers=6) as executor:
+                    futures = [executor.submit(save, index) for index in range(6)]
+                    for future in futures:
+                        future.result(timeout=10)
+                for index in range(6):
+                    self.assertEqual(
+                        load_refresh_token(f'user{index}@example.com'), f'token-{index}')
 
     def testTokenReadFailureDoesNotOverwriteExistingTokens(self):
         with tempfile.TemporaryDirectory() as state_dir:
