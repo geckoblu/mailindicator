@@ -8,9 +8,9 @@ TESTCONFIG = """<?xml version='1.0' encoding='ASCII'?>
     </proxy>
   </global>
   <mailboxes>
-    <mailbox typ="GMAILFEED" label="GMAIL" sleep_time="300" username="testusername" userpassword="testusserpassword" enabled="True"/>
+    <mailbox typ="GMAILFEED" label="GMAIL" sleep_time="300" mailbox="test@example.com" enabled="True"/>
     <mailbox typ="LOCALMBOX" label="System" sleep_time="60" mboxpath="/var/spool/mail/testuser" enabled="False"/>
-    <mailbox typ="IMAPSTARTTLS" label="Work" sleep_time="65" username="testusername" userpassword="testuserpassword" host="testhost.org"/>
+    <mailbox typ="IMAP" label="Work" sleep_time="65" username="testusername" userpassword="testuserpassword" host="testhost.org" security="STARTTLS"/>
   </mailboxes>
 </mailindicator>
 """

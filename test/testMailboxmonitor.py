@@ -1,18 +1,21 @@
-from mailindicator.gmailfeedfetcher import GMailFeedFetcher
 from mailindicator.mailboxmonitor import MailboxMonitor
-from mailindicator.statusicon import StatusIcon
 import unittest
+from unittest.mock import Mock, patch
 
 
 class TestMailboxmonitor(unittest.TestCase):
 
-    def testStatusIconError(self):
-        status_icon = StatusIcon()
+    @patch('mailindicator.mailboxmonitor.network_available', return_value=True)
+    def testRefreshReportsFetchedMails(self, _):
+        status_icon = Mock()
+        mails = [Mock()]
+        fetchmail = Mock(return_value=mails)
 
-        fetcher = GMailFeedFetcher('username', 'password')
+        monitor = MailboxMonitor(status_icon, 'TEST', 30, fetchmail)
+        monitor.refresh()
 
-        mb_monitor = MailboxMonitor(status_icon, 'TEST', 30, fetcher.fetchmail)
-        mb_monitor.start()
+        fetchmail.assert_called_once_with()
+        status_icon.set_mails.assert_called_once_with('TEST', mails)
 
 
 if __name__ == "__main__":

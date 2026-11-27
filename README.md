@@ -28,6 +28,23 @@ sudo aptitude install python3-lxml python3-xdg libnotify4
 mkdir -p ~/.config/mailindicator
 cp ~/soft/ubuntu-install/installation-22.04/data/configuration_backup/user/mailindicator/config.xml ~/.config/mailindicator/
 
+## Tests
+
+Run the offline unit tests from the repository root:
+
+```sh
+PYTHONPATH=src:test python3 -m unittest discover -s test -p 'test*.py'
+```
+
+External-service tests are kept in `test/integration` and are not included in
+the default discovery. Run them explicitly with
+`PYTHONPATH=src python3 -m unittest discover -s test/integration -p 'test*.py'`.
+They are skipped unless `MAILINDICATOR_INTEGRATION=1` is set. Gmail also needs
+`MAILINDICATOR_GMAIL_MAILBOX` and an existing OAuth refresh token; IMAP needs
+`MAILINDICATOR_IMAP_HOST`, `MAILINDICATOR_IMAP_USERNAME`, and
+`MAILINDICATOR_IMAP_PASSWORD` (with optional `MAILINDICATOR_IMAP_SECURITY` and
+`MAILINDICATOR_IMAP_PORT`). The TLS check needs `MAILINDICATOR_TLS_URL` and can
+use `MAILINDICATOR_CA_FILE` for a custom CA certificate.
 
 
 ## Build debian package

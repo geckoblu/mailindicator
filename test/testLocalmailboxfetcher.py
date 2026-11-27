@@ -3,6 +3,7 @@
 from mailbox import NoSuchMailboxError
 import mailindicator.localmailboxfetcher
 import os
+from unittest.mock import patch
 import tempfile
 import unittest
 
@@ -13,47 +14,40 @@ class TestLocalmailboxfetcher(unittest.TestCase):
 
     def testWrongPath(self):
         """Test for non existent mailbox"""
-        mboxpath = '/unexistentfile'
-        assert not os.path.exists(mboxpath)
-        gotexception = False
-        mboxfetcher = mailindicator.localmailboxfetcher.LocalMailboxFetcher(mboxpath)
-        try:
-            mboxfetcher.fetchmail()
-        except NoSuchMailboxError as ex:
-            message = str(ex)
-            assert message == 'The specified mailbox does not exist /unexistentfile'
-            gotexception = True
-
-        assert gotexception
+        with tempfile.TemporaryDirectory() as tempdir:
+            mboxpath = os.path.join(tempdir, 'missing')
+            mboxfetcher = mailindicator.localmailboxfetcher.LocalMailboxFetcher(
+                'TEST', mboxpath=mboxpath)
+            with self.assertRaisesRegex(
+                    NoSuchMailboxError,
+                    'The specified mailbox does not exist ' + mboxpath):
+                mboxfetcher.fetchmail()
 
     def testNotReadable(self):
         """Test for non readable mailbox"""
-        mboxpath = '/etc/shadow'
-        gotexception = False
-        mboxfetcher = mailindicator.localmailboxfetcher.LocalMailboxFetcher(mboxpath)
-        try:
-            mails = mboxfetcher.fetchmail()
-        except Exception as ex:
-            message = str(ex)
-            # print message
-            gotexception = True
-
-        assert gotexception
+        mboxfetcher = mailindicator.localmailboxfetcher.LocalMailboxFetcher(
+            'TEST', mboxpath='/test/mailbox')
+        with patch(
+                'mailindicator.localmailboxfetcher.mailbox.mbox',
+                side_effect=PermissionError('permission denied')):
+            with self.assertRaises(PermissionError):
+                mboxfetcher.fetchmail()
 
     def testRead(self):
-        tfile = tempfile.NamedTemporaryFile()
-        tfile.write(MBOX)
-        tfile.seek(0)
-        mboxfetcher = mailindicator.localmailboxfetcher.LocalMailboxFetcher(tfile.name)
-        mails = mboxfetcher.fetchmail()
-        tfile.close()
+        with tempfile.TemporaryDirectory() as tempdir:
+            mboxpath = os.path.join(tempdir, 'mailbox')
+            with open(mboxpath, 'w', encoding='utf-8') as mboxfile:
+                mboxfile.write(MBOX)
+            mboxfetcher = mailindicator.localmailboxfetcher.LocalMailboxFetcher(
+                'TEST', mboxpath=mboxpath)
+            mails = mboxfetcher.fetchmail()
 
-        assert len(mails) == 1
-        m = mails[0]
-        assert m.id == '<20121207074501.992D440418@testhost>'
-        assert m.mfrom == 'testuser@testhost (Test User)'
-        assert m.subject == 'This is a test subject'
-        assert m.date == 'Fri,  7 Dec 2012 08:45:01 +0100 (CET)'
+        self.assertEqual(len(mails), 1)
+        mail = mails[0]
+        self.assertEqual(mail.id, '<20121207074501.992D440418@testhost>')
+        self.assertEqual(mail.mfrom, 'testuser@testhost (Test User)')
+        self.assertEqual(mail.subject, 'This is a test subject')
+        self.assertEqual(mail.date, 'Fri,  7 Dec 2012 08:45:01 +0100 (CET)')
 
 
 if __name__ == "__main__":

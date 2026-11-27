@@ -22,9 +22,15 @@ class LocalMailboxFetcher:
         except NoSuchMailboxError:
             raise NoSuchMailboxError('The specified mailbox does not exist %s' % self.mboxpath)
 
-        items = mbox.items()
-        for (key, message) in items:
-            mail = Mail(message['Message-Id'], message['from'], message['subject'], message['Date'])
-            mails.append(mail)
+        try:
+            for _, message in mbox.items():
+                mail = Mail(
+                    message['Message-Id'],
+                    message['from'],
+                    message['subject'],
+                    message['Date'])
+                mails.append(mail)
+        finally:
+            mbox.close()
 
         return mails
