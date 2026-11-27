@@ -1,7 +1,11 @@
-import feedparser
+from email.header import decode_header, make_header
 
 from mailindicator import Mail, AuthenticationError
 from mailindicator.gmailoauth2 import GMailOAuth2
+
+
+def _decode_mime_header(value):
+    return str(make_header(decode_header(value)))
 
 
 class GMailFeedFetcher:
@@ -17,21 +21,23 @@ class GMailFeedFetcher:
 
         gmailoauth2 = GMailOAuth2(self.mailbox)
 
-        data = gmailoauth2.read_feed()
+        messages = gmailoauth2.read_feed()
+        mails = []
+        for message in messages:
+            headers = {
+                header['name'].lower(): header['value']
+                for header in message['payload'].get('headers', [])
+            }
+            sender = _decode_mime_header(headers.get('from', ''))
+            subject = _decode_mime_header(headers.get('subject', ''))
+            mail = Mail(
+                message['id'],
+                sender,
+                subject,
+                headers.get('date', ''))
+            mails.append(mail)
 
-        if data:
-            feed = feedparser.parse(data)
-    
-            mails = []
-            for entry in feed.entries:
-                # print '-'*20
-                # for key in entry.keys():
-                #    print key, '\t\t', entry[key]
-                # TODO for the date look at 'published_parsed'
-                mail = Mail(entry['id'], entry['author'], entry['title'], entry['published'])
-                mails.append(mail)
-    
-            return mails
+        return mails
 
 
 if __name__ == "__main__":

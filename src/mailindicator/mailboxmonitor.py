@@ -3,7 +3,7 @@ import threading
 from gi.repository import GObject
 
 import mailindicator
-from mailindicator.logging import info, debug, debug_ex
+from mailindicator.logging import info, debug, debug_ex, error
 from mailindicator.network import network_available
 
 
@@ -43,10 +43,12 @@ class MailboxMonitor(threading.Thread):
                 self.status_icon.set_mails(self.label, mails)
             except mailindicator.AuthenticationError as ex:
                 message = 'Login failed, wrong user or password.'
+                error('MailboxMonitor %s: %s' % (self.label, message))
                 self.status_icon.set_error(self.label, message)
             except Exception as ex:
                 debug_ex()
                 message = 'Exception %s' % str(ex)
+                error('MailboxMonitor %s: %s' % (self.label, message))
                 self.status_icon.set_error(self.label, message)
         else:
             info('MailboxMonitor %s: Network not available' % self.label)
