@@ -18,9 +18,13 @@ class TestMailboxMonitorErrors(unittest.TestCase):
             with self.subTest(message=message):
                 icon = Mock()
                 monitor = MailboxMonitor(icon, 'GMAIL', 60, Mock(side_effect=exception))
-                with self.assertLogs(
-                        'mailindicator.mailboxmonitor', level='ERROR') as logs:
-                    monitor.refresh()
+                with patch('mailindicator.mailboxmonitor.GLib.idle_add') as idle_add:
+                    with self.assertLogs(
+                            'mailindicator.mailboxmonitor', level='ERROR') as logs:
+                        monitor._update()
+                    icon.set_error.assert_not_called()
+                    callback, *args = idle_add.call_args.args
+                    self.assertFalse(callback(*args))
                 self.assertIn(
                     'MailboxMonitor GMAIL: ' + message,
                     '\n'.join(logs.output))

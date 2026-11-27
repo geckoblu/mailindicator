@@ -4,6 +4,10 @@ Monitors mailboxes for new mail.
 
 http://www.geckoblu.net/html/mailindicator.html
 
+Automatic and manual mailbox checks run in background workers, keeping the
+interface responsive. Refresh requests for a mailbox are combined while a
+check is already in progress.
+
 
 ## Gmail permissions
 

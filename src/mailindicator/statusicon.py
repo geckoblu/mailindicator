@@ -275,8 +275,7 @@ class StatusIcon:
 
     def _quit(self, widget):
         logger.info('StatusIcon: Quitting')
-        import sys
-        sys.exit(0)
+        Gtk.main_quit()
 
 
 _LICENSE = """This program is free software; you can redistribute it and/or modify it

@@ -4,7 +4,6 @@ import gi
 import logging
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk
-from gi.repository import Gdk
 
 import mailindicator.config as config
 from mailindicator.mailboxmonitor import MailboxMonitor
@@ -56,17 +55,19 @@ def main():
     if len(mailboxes) > 0:
         status_icon = StatusIcon()
 
-        for mailbox in mailboxes:
-            mb_monitor = MailboxMonitor(status_icon,
-                                        mailbox.label,
-                                        mailbox.sleep_time,
-                                        mailbox.fetcher.fetchmail)
-            mb_monitor.start()
-            monitors.append(mb_monitor)
+        try:
+            for mailbox in mailboxes:
+                mb_monitor = MailboxMonitor(status_icon,
+                                            mailbox.label,
+                                            mailbox.sleep_time,
+                                            mailbox.fetcher.fetchmail)
+                mb_monitor.start()
+                monitors.append(mb_monitor)
 
-        status_icon.set_monitors(monitors)
-
-        Gdk.threads_init()
-        Gtk.main()
+            status_icon.set_monitors(monitors)
+            Gtk.main()
+        finally:
+            for monitor in monitors:
+                monitor.stop()
     else:
         logger.info("No mailboxe configured. Exit.")
