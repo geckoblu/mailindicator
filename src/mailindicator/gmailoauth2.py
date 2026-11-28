@@ -66,7 +66,7 @@ def _get_unread_messages(access_token):
     page_token = None
 
     while True:
-        params = {'q': 'is:unread', 'maxResults': 100}
+        params = {'q': 'is:unread in:inbox', 'maxResults': 100}
         if page_token:
             params['pageToken'] = page_token
         result = _gmail_request(access_token, '/messages?' + urlencode(params))

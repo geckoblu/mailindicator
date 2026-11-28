@@ -20,10 +20,11 @@ to match the certificate. Connections configured with `NONE` are not encrypted.
 ## Gmail permissions
 
 The Gmail integration uses Google's Gmail API and requests the
-`gmail.readonly` scope. The app checks unread messages and reads their headers;
-it cannot send, modify, or delete mail. Google nevertheless grants this scope
-the ability to read all messages in the mailbox. OAuth uses `google-auth`
-and `google-auth-oauthlib`; existing read-only refresh tokens remain usable.
+`gmail.readonly` scope. The app checks unread messages in the Inbox and reads
+their headers; it cannot send, modify, or delete mail. Google nevertheless
+grants this scope the ability to read all messages in the mailbox. OAuth uses
+`google-auth` and `google-auth-oauthlib`; existing read-only refresh tokens
+remain usable.
 
 The Gmail API must be enabled in the Google Cloud project associated with the
 OAuth client.

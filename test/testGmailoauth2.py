@@ -70,7 +70,9 @@ class TestGmailOAuth2(unittest.TestCase):
             RESOURCE_ENDPOINT,
             'https://gmail.googleapis.com/gmail/v1/users/me')
         self.assertEqual([message['id'] for message in messages], ['first', 'second'])
-        self.assertIn('q=is%3Aunread', get.call_args_list[0].args[0])
+        self.assertEqual(
+            parse_qs(urlparse(get.call_args_list[0].args[0]).query)['q'],
+            ['is:unread in:inbox'])
         self.assertIn('pageToken=next', get.call_args_list[2].args[0])
         self.assertEqual(get.call_count, 4)
         for call in get.call_args_list:
