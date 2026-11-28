@@ -22,7 +22,8 @@ to match the certificate. Connections configured with `NONE` are not encrypted.
 The Gmail integration uses Google's Gmail API and requests the
 `gmail.readonly` scope. The app checks unread messages and reads their headers;
 it cannot send, modify, or delete mail. Google nevertheless grants this scope
-the ability to read all messages in the mailbox.
+the ability to read all messages in the mailbox. OAuth uses `google-auth`
+and `google-auth-oauthlib`; existing read-only refresh tokens remain usable.
 
 The Gmail API must be enabled in the Google Cloud project associated with the
 OAuth client.
@@ -35,7 +36,7 @@ the previously stored full-access token.
 For new authorizations, the callback server listens only on `127.0.0.1` and
 verifies an OAuth state value. It waits up to five minutes for the browser
 callback. Invalid or unrelated requests do not complete the authorization.
-The subsequent token exchange is subject to normal network behavior.
+Token requests and Gmail API requests have a 30-second per-request timeout.
 If the refresh token has been revoked, the app requests authorization again;
 other token refresh errors are reported instead of reopening the browser.
 
@@ -52,7 +53,8 @@ revoke the app's access through your Google Account if a token was exposed.
 
 ## Installation
 
-sudo aptitude install python3-lxml python3-xdg libnotify4
+sudo aptitude install python3-lxml python3-xdg python3-google-auth \
+    python3-google-auth-oauthlib python3-oauthlib python3-requests libnotify4
 
 mkdir -p ~/.config/mailindicator
 cp ~/soft/ubuntu-install/installation-22.04/data/configuration_backup/user/mailindicator/config.xml ~/.config/mailindicator/
@@ -95,7 +97,8 @@ Install the build tools and dependencies on the target Debian or Ubuntu release:
 
 ```sh
 sudo apt install build-essential devscripts debhelper dh-python python3-setuptools \
-    python3-gi python3-lxml python3-xdg
+    python3-gi python3-lxml python3-xdg python3-google-auth \
+    python3-google-auth-oauthlib python3-oauthlib python3-requests
 ```
 
 From the repository root, build the binary package:

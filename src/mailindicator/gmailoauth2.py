@@ -14,10 +14,15 @@ import stat
 import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.error import HTTPError
 import webbrowser
 
-from mailindicator.sanction import Client, transport_headers
+from google.auth.exceptions import RefreshError
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import Flow
+from oauthlib.oauth2 import OAuth2Error
+import requests
+
 from mailindicator import AuthenticationError, GmailError
 
 CLIENT_ID = '389343542305-2o2lhumlbomc29l6u5iucp9aoeue8pmi.apps.googleusercontent.com'
@@ -31,25 +36,32 @@ REDIRECT_URI = 'http://localhost:%s/login/google'
 
 HTTP_SERVER_START_PORT = 8088
 AUTHORIZATION_TIMEOUT = 300
+NETWORK_TIMEOUT = 30
 ENCODING_UTF8 = 'utf-8'
 
 logger = logging.getLogger(__name__)
 
+# OAuth libraries log authorization codes and tokens at DEBUG level.
+logging.getLogger('oauthlib').setLevel(logging.WARNING)
+logging.getLogger('requests_oauthlib').setLevel(logging.WARNING)
 
-def _gmail_request(client, path):
-    try:
-        return client.request(path)
-    except HTTPError as err:
+
+def _gmail_request(access_token, path):
+    response = requests.get(
+        RESOURCE_ENDPOINT + path,
+        headers={'Authorization': f'Bearer {access_token}'},
+        timeout=NETWORK_TIMEOUT)
+    if not 200 <= response.status_code < 300:
         try:
-            response = json.loads(err.read().decode(ENCODING_UTF8))
-            message = response['error']['message']
+            message = response.json()['error']['message']
         except (ValueError, KeyError, TypeError):
-            message = err.reason
-        error_type = AuthenticationError if err.code == 401 else GmailError
-        raise error_type(f'Gmail API HTTP {err.code!s}: {message!s}') from err
+            message = response.reason
+        error_type = AuthenticationError if response.status_code == 401 else GmailError
+        raise error_type(f'Gmail API HTTP {response.status_code!s}: {message!s}')
+    return response.json()
 
 
-def _get_unread_messages(client):
+def _get_unread_messages(access_token):
     messages = []
     page_token = None
 
@@ -57,7 +69,7 @@ def _get_unread_messages(client):
         params = {'q': 'is:unread', 'maxResults': 100}
         if page_token:
             params['pageToken'] = page_token
-        result = _gmail_request(client, '/messages?' + urlencode(params))
+        result = _gmail_request(access_token, '/messages?' + urlencode(params))
 
         for message in result.get('messages', []):
             message_id = message['id']
@@ -67,7 +79,7 @@ def _get_unread_messages(client):
                 ('metadataHeaders', 'Subject'),
                 ('metadataHeaders', 'Date'),
             ])
-            details = _gmail_request(client, f'/messages/{message_id!s}?{headers}')
+            details = _gmail_request(access_token, f'/messages/{message_id!s}?{headers}')
             messages.append(details)
 
         page_token = result.get('nextPageToken')
@@ -78,7 +90,8 @@ def _get_unread_messages(client):
 class _OAuthHTTPServer(HTTPServer):
     def __init__(self, server_address, handler_class):
         self.mailbox = None
-        self.client = None
+        self.flow = None
+        self.credentials = None
         self.auth_error = None
         self.state = None
         self.deadline = None
@@ -228,29 +241,46 @@ class GMailOAuth2:
         """Return unread message metadata, authorizing if necessary."""
         refresh_token = load_refresh_token(self.mailbox)
         if refresh_token:
-            rc = Client(
-                token_endpoint=TOKEN_ENDPOINT,
+            credentials = Credentials(
+                token=None,
+                refresh_token=refresh_token,
+                token_uri=TOKEN_ENDPOINT,
                 client_id=CLIENT_ID,
                 client_secret=CLIENT_SECRET,
-                resource_endpoint=RESOURCE_ENDPOINT,
-                token_transport=transport_headers)
+                scopes=[SCOPE])
+            status = None
+            revoked = False
+            with requests.Session() as session:
+                request = Request(session=session)
 
-            try:
-                rc.request_token(
-                    grant_type='refresh_token',
-                    refresh_token=refresh_token)
-            except HTTPError as err:
+                def tracked_request(*args, **kwargs):
+                    nonlocal status
+                    kwargs.setdefault('timeout', NETWORK_TIMEOUT)
+                    response = request(*args, **kwargs)
+                    status = response.status
+                    return response
+
                 try:
-                    response = json.loads(err.read().decode(ENCODING_UTF8))
-                except (ValueError, UnicodeDecodeError):
-                    response = None
-                if (err.code == 400 and isinstance(response, dict)
-                        and response.get('error') == 'invalid_grant'):
-                    return self.request_new_token()
-                raise GmailError(
-                    f'Gmail token refresh failed (HTTP {err.code!s}: {err.reason!s})') from err
-
-            return _get_unread_messages(rc)
+                    credentials.refresh(tracked_request)
+                except RefreshError as err:
+                    response = err.args[1] if len(err.args) > 1 else None
+                    if isinstance(response, str):
+                        try:
+                            response = json.loads(response)
+                        except ValueError:
+                            response = None
+                    revoked = (status == 400 and isinstance(response, dict)
+                               and response.get('error') == 'invalid_grant')
+                    if not revoked:
+                        detail = f' (HTTP {status})' if status is not None else ''
+                        raise GmailError(f'Gmail token refresh failed{detail}') from None
+            if revoked:
+                return self.request_new_token()
+            if not credentials.token:
+                raise GmailError('Google did not provide an access token')
+            if credentials.refresh_token and credentials.refresh_token != refresh_token:
+                save_refresh_token(self.mailbox, credentials.refresh_token)
+            return _get_unread_messages(credentials.token)
 
         else:
             data = self.request_new_token()
@@ -260,23 +290,27 @@ class GMailOAuth2:
         """Authorize in the browser, save the refresh token, and retrieve messages."""
 
         server = get_HTTPServer()
+        flow = None
         try:
             server.mailbox = self.mailbox
-            server.client = None
+            server.credentials = None
             server.auth_error = None
             server.state = secrets.token_urlsafe(32)
             server.deadline = time.monotonic() + AUTHORIZATION_TIMEOUT
 
             redirect_uri = REDIRECT_URI % server.server_port
-            client = Client(
-                auth_endpoint=AUTH_ENDPOINT,
-                client_id=CLIENT_ID)
-
-            auth_uri = client.auth_uri(
+            flow = Flow.from_client_config(
+                {'installed': {
+                    'client_id': CLIENT_ID,
+                    'client_secret': CLIENT_SECRET,
+                    'auth_uri': AUTH_ENDPOINT,
+                    'token_uri': TOKEN_ENDPOINT,
+                }},
+                scopes=[SCOPE], state=server.state, redirect_uri=redirect_uri,
+                autogenerate_code_verifier=False)
+            server.flow = flow
+            auth_uri, _ = flow.authorization_url(
                 login_hint=self.mailbox,
-                scope=SCOPE,
-                redirect_uri=redirect_uri,
-                state=server.state,
                 access_type='offline',
                 prompt='consent')
 
@@ -287,18 +321,20 @@ class GMailOAuth2:
             if not opened:
                 raise GmailError('Could not open browser for Gmail authorization')
 
-            while server.client is None and server.auth_error is None:
+            while server.credentials is None and server.auth_error is None:
                 server.timeout = server.deadline - time.monotonic()
                 if server.timeout <= 0:
                     raise GmailError('Gmail authorization timed out')
                 server.handle_request()
         finally:
+            if flow is not None:
+                flow.oauth2session.close()
             server.server_close()
 
         if server.auth_error:
             raise GmailError(f'Gmail authorization failed: {server.auth_error!s}') \
                 from server.auth_error
-        return _get_unread_messages(server.client)
+        return _get_unread_messages(server.credentials.token)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -342,20 +378,14 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            c = Client(token_endpoint=TOKEN_ENDPOINT,
-                resource_endpoint=RESOURCE_ENDPOINT,
-                client_id=CLIENT_ID,
-                client_secret=CLIENT_SECRET,
-                token_transport=transport_headers)
-
-            redirect_uri = REDIRECT_URI % self.server.server_port
-
-            c.request_token(code=codes[0],
-                redirect_uri=redirect_uri)
-            if not c.access_token or not c.refresh_token:
+            tokens = self.server.flow.fetch_token(
+                code=codes[0], include_client_id=True, timeout=NETWORK_TIMEOUT)
+            if not tokens.get('access_token') or not tokens.get('refresh_token'):
                 raise GmailError('Google did not provide the required tokens')
-            save_refresh_token(self.server.mailbox, c.refresh_token)
-        except (OSError, ValueError, configparser.Error, GmailError) as err:
+            credentials = self.server.flow.credentials
+            save_refresh_token(self.server.mailbox, credentials.refresh_token)
+        except (OSError, ValueError, configparser.Error, GmailError,
+                OAuth2Error, requests.exceptions.RequestException) as err:
             self.server.auth_error = err
             self.respond(500, 'Authorization failed; check the application logs')
             return
@@ -365,5 +395,5 @@ class _Handler(BaseHTTPRequestHandler):
             self.respond(500, 'Authorization failed; check the application logs')
             return
 
-        self.server.client = c
+        self.server.credentials = credentials
         self.respond(200, 'Authentication succeeded')

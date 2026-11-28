@@ -3,6 +3,7 @@ import configparser
 import errno
 from http.client import HTTPConnection
 from io import BytesIO
+import json
 import os
 from queue import Queue
 import socket
@@ -13,17 +14,20 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
-from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlparse
+
+from google.auth.exceptions import TransportError
+import requests
 
 from mailindicator import AuthenticationError, GmailError
 from mailindicator.gmailoauth2 import (
-    Client,
     RESOURCE_ENDPOINT,
     SCOPE,
+    TOKEN_ENDPOINT,
     GMailOAuth2,
     _Handler,
     _OAuthHTTPServer,
+    _get_unread_messages,
     get_HTTPServer,
     load_refresh_token,
     save_refresh_token,
@@ -31,17 +35,30 @@ from mailindicator.gmailoauth2 import (
 from mailindicator.gmailfeedfetcher import GMailFeedFetcher
 
 
+def response(status, data):
+    result = requests.Response()
+    result.status_code = status
+    result.reason = 'Error'
+    result._content = data if isinstance(data, bytes) else json.dumps(data).encode('utf-8')
+    result.headers['Content-Type'] = 'application/json'
+    result.url = TOKEN_ENDPOINT
+    result.request = requests.Request('POST', TOKEN_ENDPOINT).prepare()
+    return result
+
+
 class TestGmailOAuth2(unittest.TestCase):
 
     @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
-    @patch('mailindicator.gmailoauth2.Client')
-    def testReadFeedUsesGmailApiAndFollowsPages(self, client_class, _):
-        client = client_class.return_value
-        client.request.side_effect = [
-            {'messages': [{'id': 'first'}], 'nextPageToken': 'next'},
-            {'id': 'first', 'payload': {'headers': []}},
-            {'messages': [{'id': 'second'}]},
-            {'id': 'second', 'payload': {'headers': []}},
+    @patch('requests.sessions.Session.request')
+    @patch('mailindicator.gmailoauth2.requests.get')
+    def testReadFeedUsesGmailApiAndFollowsPages(self, get, token_request, _):
+        token_request.return_value = response(200, {
+            'access_token': 'access', 'token_type': 'Bearer', 'expires_in': 3600})
+        get.side_effect = [
+            response(200, {'messages': [{'id': 'first'}], 'nextPageToken': 'next'}),
+            response(200, {'id': 'first', 'payload': {'headers': []}}),
+            response(200, {'messages': [{'id': 'second'}]}),
+            response(200, {'id': 'second', 'payload': {'headers': []}}),
         ]
 
         messages = GMailOAuth2('user@example.com').read_feed()
@@ -51,9 +68,15 @@ class TestGmailOAuth2(unittest.TestCase):
             RESOURCE_ENDPOINT,
             'https://gmail.googleapis.com/gmail/v1/users/me')
         self.assertEqual([message['id'] for message in messages], ['first', 'second'])
-        self.assertIn('q=is%3Aunread', client.request.call_args_list[0].args[0])
-        self.assertIn('pageToken=next', client.request.call_args_list[2].args[0])
-        self.assertEqual(client.request.call_count, 4)
+        self.assertIn('q=is%3Aunread', get.call_args_list[0].args[0])
+        self.assertIn('pageToken=next', get.call_args_list[2].args[0])
+        self.assertEqual(get.call_count, 4)
+        for call in get.call_args_list:
+            self.assertEqual(call.kwargs['headers']['Authorization'], 'Bearer access')
+        body = token_request.call_args.kwargs['data']
+        if isinstance(body, bytes):
+            body = body.decode('utf-8')
+        self.assertEqual(parse_qs(body)['refresh_token'], ['refresh'])
 
     def testReadOnlyTokenSurvivesSavingAndReloading(self):
         with tempfile.TemporaryDirectory() as state_dir:
@@ -240,34 +263,34 @@ with patch.object(configparser.ConfigParser, 'write', checked_write):
                 self.assertEqual(load_refresh_token('first@example.com'), 'existing-token')
 
     @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
-    @patch('mailindicator.gmailoauth2.Client')
-    def testGmailApiErrorIncludesGoogleMessage(self, client_class, _):
-        client_class.return_value.request.side_effect = HTTPError(
-            'https://gmail.googleapis.com/', 403, 'Forbidden', {},
-            BytesIO(b'{"error":{"message":"Gmail API is disabled"}}'))
+    @patch('requests.sessions.Session.request')
+    @patch('mailindicator.gmailoauth2.requests.get')
+    def testGmailApiErrorIncludesGoogleMessage(self, get, token_request, _):
+        token_request.return_value = response(200, {
+            'access_token': 'access', 'token_type': 'Bearer', 'expires_in': 3600})
+        get.return_value = response(403, {'error': {'message': 'Gmail API is disabled'}})
 
         with self.assertRaisesRegex(RuntimeError, '403: Gmail API is disabled'):
             GMailOAuth2('user@example.com').read_feed()
 
     @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
-    @patch('mailindicator.gmailoauth2.Client')
+    @patch('requests.sessions.Session.request')
+    @patch('mailindicator.gmailoauth2.requests.get')
     def testUnauthorizedGmailApiResponseRaisesAuthenticationError(
-            self, client_class, _):
-        client_class.return_value.request.side_effect = HTTPError(
-            'https://gmail.googleapis.com/', 401, 'Unauthorized', {},
-            BytesIO(b'{"error":{"message":"Invalid credentials"}}'))
+            self, get, token_request, _):
+        token_request.return_value = response(200, {
+            'access_token': 'access', 'token_type': 'Bearer', 'expires_in': 3600})
+        get.return_value = response(401, {'error': {'message': 'Invalid credentials'}})
 
         with self.assertRaisesRegex(AuthenticationError, '401: Invalid credentials'):
             GMailOAuth2('user@example.com').read_feed()
 
     @patch('mailindicator.gmailoauth2.GMailOAuth2.request_new_token')
     @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
-    @patch('mailindicator.gmailoauth2.Client')
+    @patch('requests.sessions.Session.request')
     def testOnlyRevokedRefreshTokenStartsAuthorization(
-            self, client_class, _, request_new_token):
-        client_class.return_value.request_token.side_effect = HTTPError(
-            'https://example.com/', 400, 'Bad Request', {},
-            BytesIO(b'{"error":"invalid_grant"}'))
+            self, token_request, _, request_new_token):
+        token_request.return_value = response(400, {'error': 'invalid_grant'})
 
         GMailOAuth2('user@example.com').read_feed()
 
@@ -275,32 +298,65 @@ with patch.object(configparser.ConfigParser, 'write', checked_write):
 
     @patch('mailindicator.gmailoauth2.GMailOAuth2.request_new_token')
     @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
-    @patch('mailindicator.gmailoauth2.Client')
+    @patch('requests.sessions.Session.request')
     def testRefreshFailureDoesNotStartAuthorization(
-            self, client_class, _, request_new_token):
-        for status, response in (
+            self, token_request, _, request_new_token):
+        for status, body in (
                 (503, b'{"error":"temporarily_unavailable"}'),
+                (503, b'{"error":"invalid_grant"}'),
                 (400, b'{"error":"invalid_client"}'),
                 (400, b'not-json')):
-            with self.subTest(status=status, response=response):
-                client_class.return_value.request_token.side_effect = HTTPError(
-                    'https://example.com/', status, 'Failed', {}, BytesIO(response))
+            with self.subTest(status=status, response=body):
+                token_request.return_value = response(status, body)
                 with self.assertRaisesRegex(
                         GmailError, 'token refresh failed.*%s' % status):
                     GMailOAuth2('user@example.com').read_feed()
                 request_new_token.assert_not_called()
 
+    @patch('mailindicator.gmailoauth2.save_refresh_token')
+    @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='old-refresh')
+    @patch('requests.sessions.Session.request')
+    @patch('mailindicator.gmailoauth2.requests.get')
+    def testRotatedRefreshTokenIsSaved(self, get, token_request, _, save_token):
+        token_request.return_value = response(200, {
+            'access_token': 'access', 'refresh_token': 'new-refresh',
+            'token_type': 'Bearer', 'expires_in': 3600})
+        get.return_value = response(200, {'messages': []})
+
+        self.assertEqual(GMailOAuth2('user@example.com').read_feed(), [])
+        save_token.assert_called_once_with('user@example.com', 'new-refresh')
+
+    def testExistingStoredTokenWorksWithGoogleCredentials(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                save_refresh_token('user@example.com', 'stored-refresh')
+                with patch('requests.sessions.Session.request', return_value=response(200, {
+                        'access_token': 'access', 'token_type': 'Bearer', 'expires_in': 3600})):
+                    with patch('mailindicator.gmailoauth2.requests.get',
+                               return_value=response(200, {'messages': []})):
+                        self.assertEqual(GMailOAuth2('user@example.com').read_feed(), [])
+                self.assertEqual(load_refresh_token('user@example.com'), 'stored-refresh')
+
+    @patch('mailindicator.gmailoauth2.GMailOAuth2.request_new_token')
+    @patch('mailindicator.gmailoauth2.load_refresh_token', return_value='refresh')
+    @patch('requests.sessions.Session.request')
+    def testRefreshTransportFailureDoesNotStartAuthorization(
+            self, token_request, _, request_new_token):
+        token_request.side_effect = requests.exceptions.Timeout('token request timed out')
+        with self.assertRaises(TransportError) as error:
+            GMailOAuth2('user@example.com').read_feed()
+        self.assertIn('timed out', str(error.exception))
+        request_new_token.assert_not_called()
+
     @patch('mailindicator.gmailoauth2.webbrowser.open')
-    @patch('mailindicator.gmailoauth2.Client')
+    @patch('mailindicator.gmailoauth2.requests.get')
     @patch('mailindicator.gmailoauth2.get_HTTPServer')
-    def testNewAuthorizationReportsApiError(self, get_server, client_class, _):
+    def testNewAuthorizationReportsApiError(self, get_server, get, _):
         server = get_server.return_value
         server.server_port = 8088
-        client = Mock()
-        client.request.side_effect = HTTPError(
-            'https://gmail.googleapis.com/', 403, 'Forbidden', {},
-            BytesIO(b'{"error":{"message":"Gmail API is disabled"}}'))
-        server.handle_request.side_effect = lambda: setattr(server, 'client', client)
+        get.return_value = response(403, {'error': {'message': 'Gmail API is disabled'}})
+        server.handle_request.side_effect = lambda: setattr(
+            server, 'credentials', Mock(token='access'))
 
         with self.assertRaisesRegex(RuntimeError, '403: Gmail API is disabled'):
             GMailOAuth2('user@example.com').request_new_token()
@@ -381,16 +437,22 @@ class TestOAuthCallback(unittest.TestCase):
     def start_authorization(self, executor):
         future = executor.submit(GMailOAuth2('user@example.com').request_new_token)
         auth_url = self.auth_urls.get(timeout=2)
-        state = parse_qs(urlparse(auth_url).query)['state'][0]
+        query = parse_qs(urlparse(auth_url).query)
+        state = query['state'][0]
+        self.assertEqual(query['scope'], [SCOPE])
+        self.assertEqual(query['access_type'], ['offline'])
+        self.assertEqual(query['prompt'], ['consent'])
+        self.assertEqual(query['login_hint'], ['user@example.com'])
+        self.assertEqual(query['redirect_uri'], [
+            f'http://localhost:{self.server.server_port}/login/google'])
+        self.assertNotIn('code_challenge', query)
         return future, state
 
     def test_invalid_requests_do_not_complete_authorization(self):
-        def exchange(client, **kwargs):
-            client.access_token = 'access'
-            client.refresh_token = 'refresh'
-
-        with patch.object(Client, 'request_token', autospec=True,
-                          side_effect=exchange) as request_token:
+        token = response(200, {
+            'access_token': 'access', 'refresh_token': 'refresh',
+            'token_type': 'Bearer', 'expires_in': 3600})
+        with patch('requests.sessions.Session.request', return_value=token) as request_token:
             with ThreadPoolExecutor(max_workers=1) as executor:
                 future, state = self.start_authorization(executor)
                 self.assertEqual(self.request('/favicon.ico'), 404)
@@ -410,16 +472,20 @@ class TestOAuthCallback(unittest.TestCase):
                     'state': state, 'code': 'good'})), 200)
                 self.assertEqual(future.result(timeout=2), [])
                 self.assertEqual(request_token.call_count, 1)
-                self.assertEqual(request_token.call_args.kwargs['code'], 'good')
+                body = request_token.call_args.kwargs['data']
+                self.assertEqual(body['code'], 'good')
+                self.assertEqual(body['grant_type'], 'authorization_code')
+                self.assertEqual(
+                    body['redirect_uri'],
+                    f'http://localhost:{self.server.server_port}/login/google')
                 self.save_token.assert_called_once_with('user@example.com', 'refresh')
 
     def test_callback_logs_do_not_include_code_or_state(self):
-        def exchange(client, **kwargs):
-            client.access_token = 'access'
-            client.refresh_token = 'refresh'
-
-        with patch.object(Client, 'request_token', autospec=True, side_effect=exchange):
-            with self.assertLogs('mailindicator.gmailoauth2', level='DEBUG') as logs:
+        token = response(200, {
+            'access_token': 'sensitive-access', 'refresh_token': 'sensitive-refresh',
+            'token_type': 'Bearer', 'expires_in': 3600})
+        with patch('requests.sessions.Session.request', return_value=token):
+            with self.assertLogs(level='DEBUG') as logs:
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     future, state = self.start_authorization(executor)
                     self.assertEqual(self.request('/login/google?' + urlencode({
@@ -428,6 +494,32 @@ class TestOAuthCallback(unittest.TestCase):
             output = '\n'.join(logs.output)
             self.assertNotIn(state, output)
             self.assertNotIn('sensitive-code', output)
+            self.assertNotIn('sensitive-access', output)
+            self.assertNotIn('sensitive-refresh', output)
+
+    def test_authorization_saves_token_and_fetches_messages(self):
+        token = response(200, {
+            'access_token': 'access', 'refresh_token': 'refresh',
+            'token_type': 'Bearer', 'expires_in': 3600, 'scope': SCOPE})
+        details = {'id': 'first', 'payload': {'headers': []}}
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {'XDG_STATE_HOME': state_dir}):
+                with patch('requests.sessions.Session.request', return_value=token):
+                    with patch('mailindicator.gmailoauth2.requests.get', side_effect=[
+                            response(200, {'messages': [{'id': 'first'}]}),
+                            response(200, details)]) as get:
+                        with patch('mailindicator.gmailoauth2._get_unread_messages',
+                                   side_effect=_get_unread_messages):
+                            with patch('mailindicator.gmailoauth2.save_refresh_token',
+                                       side_effect=save_refresh_token):
+                                with ThreadPoolExecutor(max_workers=1) as executor:
+                                    future, state = self.start_authorization(executor)
+                                    self.assertEqual(self.request(
+                                        '/login/google?' + urlencode({
+                                            'state': state, 'code': 'good'})), 200)
+                                    self.assertEqual(future.result(timeout=2), [details])
+                        self.assertEqual(get.call_count, 2)
+                self.assertEqual(load_refresh_token('user@example.com'), 'refresh')
 
     def test_valid_denial_is_reported(self):
         with ThreadPoolExecutor(max_workers=1) as executor:
@@ -438,20 +530,18 @@ class TestOAuthCallback(unittest.TestCase):
                 future.result(timeout=2)
 
     def test_token_exchange_failure_is_reported(self):
-        with patch.object(Client, 'request_token', side_effect=HTTPError(
-                'https://example.com/', 400, 'Bad Request', {}, BytesIO())):
+        with patch('requests.sessions.Session.request',
+                   return_value=response(400, {'error': 'invalid_grant'})):
             with ThreadPoolExecutor(max_workers=1) as executor:
                 future, state = self.start_authorization(executor)
                 self.assertEqual(self.request('/login/google?' + urlencode({
                     'state': state, 'code': 'good'})), 500)
-                with self.assertRaisesRegex(GmailError, 'HTTP Error 400'):
+                with self.assertRaisesRegex(GmailError, 'invalid_grant'):
                     future.result(timeout=2)
 
     def test_missing_refresh_token_is_not_saved(self):
-        def exchange(client, **kwargs):
-            client.access_token = 'access'
-
-        with patch.object(Client, 'request_token', autospec=True, side_effect=exchange):
+        token = response(200, {'access_token': 'access', 'token_type': 'Bearer'})
+        with patch('requests.sessions.Session.request', return_value=token):
             with ThreadPoolExecutor(max_workers=1) as executor:
                 future, state = self.start_authorization(executor)
                 self.assertEqual(self.request('/login/google?' + urlencode({
@@ -461,7 +551,7 @@ class TestOAuthCallback(unittest.TestCase):
                 self.save_token.assert_not_called()
 
     def test_unexpected_exchange_error_is_logged_and_reported(self):
-        with patch.object(Client, 'request_token', side_effect=TypeError('bad response')):
+        with patch('requests.sessions.Session.request', side_effect=TypeError('bad response')):
             with self.assertLogs('mailindicator.gmailoauth2', level='ERROR') as logs:
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     future, state = self.start_authorization(executor)
