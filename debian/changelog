@@ -1,3 +1,12 @@
+mailindicator (0.9) noble; urgency=medium
+
+  * Add Gmail read-only OAuth with PKCE and protected refresh tokens.
+  * Verify IMAP TLS certificates and hostnames, and improve mailbox
+    reliability.
+  * Run mailbox checks in background and update packaging and tests.
+
+ -- Alessio Piccoli <alepic@geckoblu.net>  Sat, 28 Nov 2026 15:11:27 +0100
+
 mailindicator (0.8.1) jammy; urgency=medium
 
   * Update Python and Debian dependencies.
