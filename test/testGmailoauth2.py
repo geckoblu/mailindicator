@@ -1,6 +1,8 @@
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import configparser
 import errno
+import hashlib
 from http.client import HTTPConnection
 from io import BytesIO
 import json
@@ -445,7 +447,10 @@ class TestOAuthCallback(unittest.TestCase):
         self.assertEqual(query['login_hint'], ['user@example.com'])
         self.assertEqual(query['redirect_uri'], [
             f'http://localhost:{self.server.server_port}/login/google'])
-        self.assertNotIn('code_challenge', query)
+        self.assertEqual(query['code_challenge_method'], ['S256'])
+        self.assertEqual(len(query['code_challenge']), 1)
+        self.auth_challenge = query['code_challenge'][0]
+        self.assertRegex(self.auth_challenge, r'^[A-Za-z0-9_-]{43}$')
         return future, state
 
     def test_invalid_requests_do_not_complete_authorization(self):
@@ -478,7 +483,35 @@ class TestOAuthCallback(unittest.TestCase):
                 self.assertEqual(
                     body['redirect_uri'],
                     f'http://localhost:{self.server.server_port}/login/google')
+                verifier = body['code_verifier']
+                self.assertRegex(verifier, r'^[A-Za-z0-9._~-]{43,128}$')
+                challenge = base64.urlsafe_b64encode(
+                    hashlib.sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode('ascii')
+                self.assertEqual(challenge, self.auth_challenge)
                 self.save_token.assert_called_once_with('user@example.com', 'refresh')
+
+    def test_each_authorization_uses_a_new_pkce_verifier(self):
+        token = response(200, {
+            'access_token': 'access', 'refresh_token': 'refresh',
+            'token_type': 'Bearer', 'expires_in': 3600})
+        with patch('requests.sessions.Session.request', return_value=token):
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future, state = self.start_authorization(executor)
+                first_verifier = self.server.flow.code_verifier
+                first_challenge = self.auth_challenge
+                self.assertEqual(self.request('/login/google?' + urlencode({
+                    'state': state, 'code': 'good'})), 200)
+                self.assertEqual(future.result(timeout=2), [])
+
+                self.server = _OAuthHTTPServer(('127.0.0.1', 0), _Handler)
+                self.addCleanup(self.server.server_close)
+                with patch('mailindicator.gmailoauth2.get_HTTPServer', return_value=self.server):
+                    future, state = self.start_authorization(executor)
+                    self.assertNotEqual(self.server.flow.code_verifier, first_verifier)
+                    self.assertNotEqual(self.auth_challenge, first_challenge)
+                    self.assertEqual(self.request('/login/google?' + urlencode({
+                        'state': state, 'code': 'good'})), 200)
+                    self.assertEqual(future.result(timeout=2), [])
 
     def test_callback_logs_do_not_include_code_or_state(self):
         token = response(200, {
@@ -488,12 +521,14 @@ class TestOAuthCallback(unittest.TestCase):
             with self.assertLogs(level='DEBUG') as logs:
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     future, state = self.start_authorization(executor)
+                    verifier = self.server.flow.code_verifier
                     self.assertEqual(self.request('/login/google?' + urlencode({
                         'state': state, 'code': 'sensitive-code'})), 200)
                     self.assertEqual(future.result(timeout=2), [])
             output = '\n'.join(logs.output)
             self.assertNotIn(state, output)
             self.assertNotIn('sensitive-code', output)
+            self.assertNotIn(verifier, output)
             self.assertNotIn('sensitive-access', output)
             self.assertNotIn('sensitive-refresh', output)
 

@@ -307,7 +307,7 @@ class GMailOAuth2:
                     'token_uri': TOKEN_ENDPOINT,
                 }},
                 scopes=[SCOPE], state=server.state, redirect_uri=redirect_uri,
-                autogenerate_code_verifier=False)
+                autogenerate_code_verifier=True)
             server.flow = flow
             auth_uri, _ = flow.authorization_url(
                 login_hint=self.mailbox,
