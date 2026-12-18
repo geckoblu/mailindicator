@@ -1,6 +1,6 @@
 Format: http://dep.debian.net/deps/dep5
 Upstream-Name: mailindicator
-Source: http://www.geckoblu.net/mailindicator.html
+Source: https://github.com/geckoblu/mailindicator
 
 Files: *
 Copyright: 2012 Alessio Piccoli <alepic@geckoblu.net>

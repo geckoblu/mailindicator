@@ -1,75 +1,241 @@
 # Mailindicator
 
-Monitors mailboxes for new mail.
+Mailindicator is a lightweight desktop application that monitors Gmail,
+IMAP/STARTTLS/SSL mailboxes, and local Unix mbox mailboxes. It shows the
+mailbox status in the desktop notification area, sends desktop notifications
+for new messages, and reports connection or authentication errors.
 
-http://www.geckoblu.net/html/mailindicator.html
+## Requirements
 
-Automatic and manual mailbox checks run in background workers, keeping the
-interface responsive. Refresh requests for a mailbox are combined while a
-check is already in progress. Each mailbox is checked directly: local mail
-does not require a network connection, and connection failures are reported.
-
-## IMAP TLS
-
-For `SSL/TLS` and `STARTTLS` connections, the server certificate and hostname
-are verified against the system's trusted certificate authorities. Install a
-private CA in the system trust store if needed, and configure the mailbox host
-to match the certificate. Connections configured with `NONE` are not encrypted.
-
-
-## Gmail permissions
-
-The Gmail integration uses Google's Gmail API and requests the
-`gmail.readonly` scope. The app checks unread messages in the Inbox and reads
-their headers; it cannot send, modify, or delete mail. Google nevertheless
-grants this scope the ability to read all messages in the mailbox. OAuth uses
-`google-auth` and `google-auth-oauthlib`; existing read-only refresh tokens
-remain usable.
-
-The Gmail API must be enabled in the Google Cloud project associated with the
-OAuth client.
-
-If you previously authorized Mailindicator with full Gmail access, remove its
-existing access from your Google Account's third-party connections before
-authorizing again. The app requests a new read-only token and does not reuse
-the previously stored full-access token.
-
-For new authorizations, the app uses PKCE with SHA-256, and the callback server
-listens only on `127.0.0.1` and verifies an OAuth state value. It waits up to
-five minutes for the browser callback. Invalid or unrelated requests do not
-complete the authorization.
-Token requests and Gmail API requests have a 30-second per-request timeout.
-If the refresh token has been revoked, the app requests authorization again;
-other token refresh errors are reported instead of reopening the browser.
-
-Refresh tokens are stored as plaintext in
-`$XDG_STATE_HOME/mailindicator/refresh_token`, or
-`~/.local/state/mailindicator/refresh_token` when `XDG_STATE_HOME` is unset.
-The app restricts the storage directory to mode `0700` and the token and lock
-files to `0600`, including existing files, and writes tokens atomically.
-Unsafe files and storage errors are reported rather than silently triggering
-reauthorization. These permissions do not protect tokens from processes
-running as the same user or from administrators. Protect backups as well, and
-revoke the app's access through your Google Account if a token was exposed.
-
+- Debian or Ubuntu
+- Python 3
+- GTK 3
+- Desktop notification support
+- Network access for Gmail and IMAP mailboxes
 
 ## Installation
 
-sudo aptitude install python3-lxml python3-xdg python3-google-auth \
-    python3-google-auth-oauthlib python3-oauthlib python3-requests libnotify4
+Install the application and its dependencies:
 
-mkdir -p ~/.config/mailindicator
-cp ~/soft/ubuntu-install/installation-22.04/data/configuration_backup/user/mailindicator/config.xml ~/.config/mailindicator/
+```sh
+sudo apt install python3-lxml python3-xdg python3-google-auth \
+  python3-google-auth-oauthlib python3-oauthlib python3-requests \
+  python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 libnotify4
+```
 
-The configuration loader returns an independent `Settings` object. Code using
-the module can save that object with `config.save(settings)`. The XML format
-is unchanged; mailbox connection settings are preserved when saving.
-`use_proxy` accepts `True` or `False` (case-insensitive). When enabled,
-configured proxy settings update the process environment; disabling it does
-not remove proxy variables already present in the environment.
-Configuration files saved by path are restricted to mode `0600` because they
-can contain plaintext IMAP credentials. Callers providing an open stream must
-secure it themselves.
+To install the complete application from this source tree, build and install
+its Debian package:
+
+```sh
+sudo apt install build-essential devscripts debhelper dh-python python3-setuptools
+debuild -us -uc -b
+sudo apt install ../mailindicator_<version>_all.deb
+```
+
+Replace `<version>` with the version shown by:
+
+```sh
+dpkg-deb -I ../mailindicator_<version>_all.deb
+```
+
+Mailindicator may be launched from the application menu or by running:
+
+```sh
+mailindicator
+```
+
+The desktop autostart entry starts it quietly in graphical sessions.
+
+## Configure Mailboxes
+
+Mailindicator reads its configuration from:
+
+```text
+$XDG_CONFIG_HOME/mailindicator/config.xml
+```
+
+When `XDG_CONFIG_HOME` is not set, this is normally:
+
+```text
+~/.config/mailindicator/config.xml
+```
+
+Create the directory and file if necessary. The file is a regular XML document:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<mailindicator version="1.0">
+  <global>
+    <proxy use_proxy="false">
+      <http_proxy></http_proxy>
+      <https_proxy></https_proxy>
+    </proxy>
+  </global>
+
+  <mailboxes>
+    <!-- Add one mailbox element for each account. -->
+  </mailboxes>
+</mailindicator>
+```
+
+Each mailbox uses `typ`, `label`, and `sleep_time`:
+
+- `typ`: mailbox implementation
+- `label`: name shown in the tray tooltip and notifications
+- `sleep_time`: interval between checks, in seconds
+
+Mailindicator exits without opening a tray icon if no mailbox is configured.
+
+### Gmail
+
+Use `GMAILFEED` and provide the Gmail address:
+
+```xml
+<mailbox typ="GMAILFEED"
+         label="Personal"
+         sleep_time="300"
+         mailbox="person@example.com"/>
+```
+
+At first use, Mailindicator opens a browser page for Google authorization. A
+read-only Gmail scope is requested, and the refresh token is stored in private
+XDG state storage:
+
+```text
+$XDG_STATE_HOME/mailindicator/refresh_token
+```
+
+Normally this is:
+
+```text
+~/.local/state/mailindicator/refresh_token
+```
+
+The authorization browser callback is handled on a loopback address.
+
+### IMAP
+
+Use `typ="IMAP"` for plain IMAP, implicit TLS/SSL, or STARTTLS:
+
+```xml
+<mailbox typ="IMAP"
+         label="Work"
+         sleep_time="60"
+         username="user@example.com"
+         userpassword="password"
+         host="imap.example.com"
+         security="SSL/TLS"
+         port="993"/>
+```
+
+Supported `security` values are:
+
+- `NONE`: plain IMAP; defaults to port 143
+- `STARTTLS`: STARTTLS with certificate and hostname verification; defaults to
+  port 143
+- `SSL/TLS`: implicit TLS; defaults to port 993
+
+You may specify a custom `port`. Mailindicator searches for `UNSEEN` messages
+and does not mark messages as read on the server.
+
+The password is stored in the XML configuration file. Keep
+`~/.config/mailindicator/config.xml` private and do not share it.
+
+### Local mbox mailbox
+
+Use `typ="LOCALMBOX"` for a Unix mbox file:
+
+```xml
+<mailbox typ="LOCALMBOX"
+         label="System Mail"
+         sleep_time="60"
+         mboxpath="/var/spool/mail/username"/>
+```
+
+The account running Mailindicator must have permission to read the file.
+
+### Proxy
+
+To apply HTTP and HTTPS proxy settings, set `use_proxy="true"` and enter the
+proxy URLs:
+
+```xml
+<global>
+  <proxy use_proxy="true">
+    <http_proxy>http://proxy.example.com:3128</http_proxy>
+    <https_proxy>http://proxy.example.com:3128</https_proxy>
+  </proxy>
+</global>
+```
+
+The application sets the standard `http_proxy` and `https_proxy` environment
+variables while loading the configuration.
+
+## Using the Notification Area Icon
+
+- A normal icon means there are no unread messages or ignored errors.
+- A new-mail icon means at least one mailbox has unread messages.
+- A red icon means one or more mailbox checks reported an error.
+- Left-click: acknowledge currently shown new mail or ignore the currently
+  shown error.
+- Right-click: open the menu.
+
+The right-click menu provides:
+
+- **Refresh**: check all configured mailboxes immediately
+- **About**: display version and license information
+- **Quit**: stop Mailindicator
+
+Desktop notifications include the mailbox label, sender, subject, and sent
+date. A notification is sent once per message while the application is running;
+acknowledging a mailbox with a left-click prevents that message from being
+counted again in the current session.
+
+## Command-Line Options
+
+```sh
+mailindicator [--debug] [--quiet] [--file FILE]
+```
+
+- `-d`, `--debug`: show debug messages
+- `-q`, `--quiet`: suppress non-error console messages
+- `-f FILE`, `--file FILE`: use another configuration file
+- `-h`, `--help`: show command-line help
+
+For example:
+
+```sh
+mailindicator --debug --file /path/to/config.xml
+```
+
+## Troubleshooting
+
+Start with debug logging to see connection and configuration failures:
+
+```sh
+mailindicator --debug
+```
+
+### No tray icon appears
+
+- Confirm that at least one mailbox is configured.
+- Run Mailindicator from a terminal and check the output.
+- Confirm that your desktop environment supports GTK 3 status icons.
+
+### Gmail authorization fails
+
+- Allow the browser to open and complete Google authorization.
+- Do not close the browser or application during the authorization timeout.
+- Remove the refresh token file and restart Mailindicator if Google authorization
+  needs to be performed again.
+
+### IMAP authentication or TLS fails
+
+- Verify the username, password, host, and port.
+- Use `STARTTLS` or `SSL/TLS` for a server that requires encrypted transport.
+- Confirm that the server certificate is valid and that the system CA
+  certificates are installed.
+- Check that the account permits IMAP access and password authentication.
 
 ## Tests
 
@@ -79,39 +245,22 @@ Run the offline unit tests from the repository root:
 PYTHONPATH=src:test python3 -m unittest discover -s test -p 'test*.py'
 ```
 
-The local IMAP TLS handshake test additionally requires the `openssl` command;
-it is skipped if that command is unavailable.
+The local IMAP TLS handshake test is included in the integration suite and
+requires the `openssl` command.
 
-External-service tests are kept in `test/integration` and are not included in
-the default discovery. Run them explicitly with
-`PYTHONPATH=src python3 -m unittest discover -s test/integration -p 'test*.py'`.
-They are skipped unless `MAILINDICATOR_INTEGRATION=1` is set. Gmail also needs
-`MAILINDICATOR_GMAIL_MAILBOX` and an existing OAuth refresh token; IMAP needs
-`MAILINDICATOR_IMAP_HOST`, `MAILINDICATOR_IMAP_USERNAME`, and
-`MAILINDICATOR_IMAP_PASSWORD` (with optional `MAILINDICATOR_IMAP_SECURITY` and
-`MAILINDICATOR_IMAP_PORT`). The TLS check needs `MAILINDICATOR_TLS_URL` and can
-use `MAILINDICATOR_CA_FILE` for a custom CA certificate.
+## Building a Debian Package
 
-
-## Build debian package
-
-Install the build tools and dependencies on the target Debian or Ubuntu release:
+Install the build tools and package dependencies:
 
 ```sh
-sudo apt install build-essential devscripts debhelper dh-python python3-setuptools \
-    python3-gi python3-lxml python3-xdg python3-google-auth \
-    python3-google-auth-oauthlib python3-oauthlib python3-requests
+sudo apt install build-essential devscripts debhelper dh-python \
+  python3-setuptools python3-gi python3-lxml python3-xdg \
+  python3-google-auth python3-google-auth-oauthlib python3-oauthlib \
+  python3-requests
 ```
 
-From the repository root, build the binary package:
+Build the package from the repository root:
 
 ```sh
 debuild -us -uc -b
 ```
-
-The build runs the offline unit tests and writes the `.deb` into the parent
-directory. Inspect it with `dpkg-deb -I ../mailindicator_<version>_all.deb`,
-then install it with `sudo apt install ../mailindicator_<version>_all.deb`.
-Build in a clean environment for the target distribution when preparing a
-release. Update both `VERSION` in `src/mailindicator/__init__.py` and
-`debian/changelog` when changing the package version.
